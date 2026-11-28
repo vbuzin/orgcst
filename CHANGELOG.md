@@ -27,6 +27,13 @@ is what Org does with a value, not its syntax.
 
 ### Changed
 
+- `WrapInObject` over a range that is exactly one object wraps that object,
+  so its scope is the object's parent; it used to be the object itself.
+- `InsertObject` refuses at once where text would be an element's own (a
+  src block's body, blank lines included, or a keyword's line), with
+  `NotAllowedHere` as before; a blank line elsewhere, or a place between
+  elements, still starts a paragraph.
+
 - A timestamp is written with the day name its `TimestampInput` gives
   (`day_name`, and `end_day_name` for a range), in whatever language, or
   with none; the writer no longer works out an English name from the
@@ -46,6 +53,25 @@ is what Org does with a value, not its syntax.
   stopped at the nearest level before.
 
 ### Added
+
+- `ObjectInput::Markup { kind, contents }`: bold, italic, underline,
+  strike-through, code and verbatim through `InsertObject`, `WrapInObject`
+  and `UnwrapObject`. Emphasis contents are Org text; code and verbatim
+  contents are the literal value, and wrapping in them makes what is
+  wrapped their value. Unwrapping removes the two markers and keeps the
+  contents as written.
+- `markup(kind, contents)`: markup as Org writes it, its contents checked
+  by the parser's own rule; and `MarkupProblem`, carried by the new
+  `OperationError::InvalidMarkup`: empty contents, whitespace at either
+  edge, a marker inside that would close the form first, or a place whose
+  character before cannot precede an opener (`NoPreBefore`) or after
+  cannot follow a closer (`NoPostAfter`).
+- `MarkupKind::marker`, `MarkupKind::syntax_kind` and
+  `MarkupKind::is_recursive`.
+- `Document::objects_allowed_at(range)` and a public `ObjectSet`: the
+  objects Org allows at a place, as `InsertObject` and `WrapInObject`
+  read them (`org-element-object-restrictions`, a paragraph's set among
+  elements).
 
 - `Affiliated::attrs_of(backend)`: every `#+ATTR_<backend>:` line of an
   element, in source order; Org reads their arguments as one list.

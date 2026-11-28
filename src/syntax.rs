@@ -463,21 +463,22 @@ pub type SyntaxToken = rowan::SyntaxToken<OrgLanguage>;
 /// include leaves.
 pub type SyntaxElement = rowan::SyntaxElement<OrgLanguage>;
 
-/// Bitset of object kinds allowed in an inline scope.
-///
-/// Object kinds are the contiguous enum block
-/// [`OrgSyntaxKind::BOLD`]..=[`OrgSyntaxKind::LINE_BREAK`]. A kind's bit is
-/// `1 << (kind as u16 - BOLD as u16)`; the test
-/// `object_kinds_are_contiguous_bitset_base` checks the layout.
-///
-/// To add an object kind:
-/// 1. Keep it inside the `BOLD`..=`LINE_BREAK` block.
-/// 2. Add it to its primary group (`MARKUP_OBJECTS` or `STANDARD_EXTRAS`).
-///    Sets derived from STANDARD with `without` follow automatically; sets
-///    built up from MINIMAL (`LINK_DESCRIPTION`) need an explicit `.with` if
-///    Org allows the kind there.
+/// A set of object kinds: the objects Org allows directly in a place
+/// (`org-element-object-restrictions`), as
+/// [`crate::Document::objects_allowed_at`] answers.
+//
+// Object kinds are the contiguous enum block `BOLD..=LINE_BREAK`. A kind's
+// bit is `1 << (kind as u16 - BOLD as u16)`; the test
+// `object_kinds_are_contiguous_bitset_base` checks the layout.
+//
+// To add an object kind:
+// 1. Keep it inside the `BOLD`..=`LINE_BREAK` block.
+// 2. Add it to its primary group (`MARKUP_OBJECTS` or `STANDARD_EXTRAS`).
+//    Sets derived from STANDARD with `without` follow automatically; sets
+//    built up from MINIMAL (`LINK_DESCRIPTION`) need an explicit `.with` if
+//    Org allows the kind there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct ObjectSet(u64);
+pub struct ObjectSet(u64);
 
 impl ObjectSet {
     /// Empty set (no objects allowed).
@@ -520,13 +521,12 @@ impl ObjectSet {
         Self(self.0 | o.0)
     }
 
-    /// Whether `k` is a member.
-    ///
-    /// Returns `false` for non-object kinds (outside `BOLD`..=`LINE_BREAK`).
-    /// The constructors (`of` / `with` / `without`) panic on those kinds
-    /// instead, so a wrongly built set panics (at compile time for the `const`
-    /// sets below) while queries stay total.
-    pub(crate) const fn contains(self, k: OrgSyntaxKind) -> bool {
+    /// Whether `k` is a member; `false` for a kind that is not an object.
+    #[must_use]
+    pub const fn contains(self, k: OrgSyntaxKind) -> bool {
+        // The constructors (`of` / `with` / `without`) panic on non-object
+        // kinds instead, so a wrongly built set panics (at compile time for
+        // the `const` sets below) while queries stay total.
         let raw = k as u16;
         let base = OrgSyntaxKind::BOLD as u16;
         let last = OrgSyntaxKind::LINE_BREAK as u16;
@@ -546,9 +546,19 @@ impl ObjectSet {
         (self.0 & needs.0) == needs.0
     }
 
-    /// True when no bits are set.
-    pub(crate) const fn is_empty(self) -> bool {
+    /// Whether no object is allowed.
+    #[must_use]
+    pub const fn is_empty(self) -> bool {
         self.0 == 0
+    }
+
+    /// The kinds in the set, in the order of [`OrgSyntaxKind`].
+    pub fn iter(self) -> impl Iterator<Item = OrgSyntaxKind> {
+        let base = OrgSyntaxKind::BOLD as u16;
+        let last = OrgSyntaxKind::LINE_BREAK as u16;
+        (base..=last)
+            .map(|raw| <OrgLanguage as rowan::Language>::kind_from_raw(rowan::SyntaxKind(raw)))
+            .filter(move |&k| self.contains(k))
     }
 }
 

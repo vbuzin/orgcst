@@ -52,6 +52,41 @@ pub enum MarkupKind {
     Verbatim,
 }
 
+impl MarkupKind {
+    /// The marker written on both sides: `*`, `/`, `_`, `+`, `~` or `=`.
+    #[must_use]
+    pub fn marker(self) -> char {
+        match self {
+            Self::Bold => '*',
+            Self::Italic => '/',
+            Self::Underline => '_',
+            Self::StrikeThrough => '+',
+            Self::Code => '~',
+            Self::Verbatim => '=',
+        }
+    }
+
+    /// The node kind of this form: `BOLD`, `ITALIC`, ...
+    #[must_use]
+    pub fn syntax_kind(self) -> OrgSyntaxKind {
+        match self {
+            Self::Bold => OrgSyntaxKind::BOLD,
+            Self::Italic => OrgSyntaxKind::ITALIC,
+            Self::Underline => OrgSyntaxKind::UNDERLINE,
+            Self::StrikeThrough => OrgSyntaxKind::STRIKE_THROUGH,
+            Self::Code => OrgSyntaxKind::CODE,
+            Self::Verbatim => OrgSyntaxKind::VERBATIM,
+        }
+    }
+
+    /// Whether the contents hold objects: false for code and verbatim,
+    /// whose contents are their literal value.
+    #[must_use]
+    pub fn is_recursive(self) -> bool {
+        !matches!(self, Self::Code | Self::Verbatim)
+    }
+}
+
 /// The body of a markup object.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum MarkupBody {
@@ -94,7 +129,7 @@ impl Markup {
     /// Whether the body can contain objects: false for code and verbatim.
     #[must_use]
     pub fn is_recursive(&self) -> bool {
-        !matches!(self.kind(), MarkupKind::Code | MarkupKind::Verbatim)
+        self.kind().is_recursive()
     }
 
     /// The body: objects for emphasis, a raw range for code and verbatim.

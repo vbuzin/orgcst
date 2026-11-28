@@ -414,6 +414,8 @@ pub enum Operation {
     /// with the object exactly there and every other node as it was. On a
     /// blank line, or anywhere else among elements, the object starts a
     /// paragraph of its own; one that would join two paragraphs is refused.
+    /// Markup whose contents cannot be written is
+    /// [`OperationError::InvalidMarkup`].
     InsertObject {
         /// Where the object is written.
         at: TextSize,
@@ -421,23 +423,26 @@ pub enum Operation {
         object: ObjectInput,
     },
     /// Make the text in `range` the contents of a new object: a link's
-    /// description, a radio target's or a target's text. The text itself is
-    /// not touched.
+    /// description, a radio target's or a target's text, the contents of
+    /// markup. The text itself is not touched. Code and verbatim make it
+    /// their value, so objects in it become text.
     ///
     /// [`OperationError::CrossesObject`] when the range cuts through another
     /// object; [`OperationError::NotAllowedHere`] when the scope does not
     /// admit the object or the range holds an object the new one's contents
-    /// may not (a link inside a link's description); `InvalidLink` or
-    /// `InvalidText` when the text cannot be the object's contents (a line
-    /// break, `]]` in a description).
+    /// may not (a link inside a link's description); `InvalidLink`,
+    /// `InvalidText` or `InvalidMarkup` when the text cannot be the object's
+    /// contents (a line break, `]]` in a description, whitespace at the edge
+    /// of markup).
     WrapInObject {
         /// The text to wrap.
         range: TextRange,
         /// The object; its own text argument is empty or `None`.
         object: ObjectInput,
     },
-    /// Remove a link, a radio target or a target and keep its words: a
-    /// link's description, else its path; a target's text.
+    /// Remove a link, a radio target, a target or markup and keep its words:
+    /// a link's description, else its path; a target's text; the contents
+    /// of markup, which read as whatever they are without the markers.
     ///
     /// [`OperationError::InvalidLink`] for a plain link, or a link whose
     /// path would read back as a link anyway (a URL).
@@ -673,6 +678,9 @@ pub enum OperationError {
     InvalidKeyword,
     /// Link path, description, or shape is not writable.
     InvalidLink,
+    /// Markup is not writable: its contents, or the characters around the
+    /// place it would be written ([`crate::MarkupProblem`]).
+    InvalidMarkup(crate::MarkupProblem),
     /// This part cannot exist on the construct's current shape.
     PartNotApplicable,
     /// The offset is not inside the part the operation cuts.
@@ -740,6 +748,7 @@ impl fmt::Display for OperationError {
             Self::InvalidTimestamp(p) => write!(f, "timestamp is not writable: {p:?}"),
             Self::InvalidKeyword => write!(f, "keyword value is not writable"),
             Self::InvalidLink => write!(f, "link cannot be rewritten"),
+            Self::InvalidMarkup(p) => write!(f, "markup is not writable: {p:?}"),
             Self::PartNotApplicable => {
                 write!(f, "this part is not applicable to the construct")
             }

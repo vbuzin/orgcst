@@ -150,6 +150,20 @@ pub(crate) fn parse(parser: &mut Parser, shape: MarkupShape) {
     m.complete(parser, shape.node_kind);
 }
 
+/// Where markup written as `text` closes, by the parser's own rule: the byte
+/// offset of the closing marker in `text`, or `None` when `text` does not
+/// open markup. `text` is read as a whole object region, as Org reads the
+/// contents of a paragraph, so the opener is at its start and the region
+/// ends with the text.
+pub(crate) fn closer_in(text: &str) -> Option<usize> {
+    let config = crate::ParseConfig::default();
+    let parser = Parser::with_config(text, &config);
+    let shape = probe(&parser)?;
+    Some(usize::from(
+        parser.token_range(shape.closer.index()).start(),
+    ))
+}
+
 /// Harness: probe then parse (unit tests / local walks).
 #[cfg(test)]
 pub(crate) fn parse_markup(parser: &mut Parser) {
@@ -610,7 +624,10 @@ mod tests {
         }
         // U+1680 is a space in Unicode but not in Emacs's syntax table.
         let root = crate::tests::parse_document_tree("x\u{1680}*b* y\n");
-        assert_eq!(crate::tests::nodes_of_kind(&root, OrgSyntaxKind::BOLD), vec![]);
+        assert_eq!(
+            crate::tests::nodes_of_kind(&root, OrgSyntaxKind::BOLD),
+            vec![]
+        );
     }
 
     #[test]

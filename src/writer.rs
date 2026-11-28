@@ -8,6 +8,7 @@
 mod argument;
 mod escape;
 mod heading;
+mod markup;
 mod object;
 mod planning;
 mod property;
@@ -19,6 +20,7 @@ mod equal;
 pub use argument::{ArgumentProblem, argument_words, arguments, set_argument, variables};
 pub use escape::is_valid_tag_name;
 pub use heading::{TitleProblem, tag_group, title_is_writable, title_problem};
+pub use markup::{MarkupProblem, markup};
 pub use property::{file_property_value, is_valid_property_key};
 pub use timestamp::timestamp;
 
@@ -26,6 +28,7 @@ pub(crate) use heading::{
     HeadingSpec, OccupiedHeadlinePrefix, render_comment, render_heading, render_priority,
     render_stars, render_tags, render_todo, title_problem_given,
 };
+pub(crate) use markup::{contents_problem as markup_contents_problem, render as render_markup};
 pub(crate) use object::{
     invalid_link_description, render_checkbox, render_link, render_link_description_insert,
 };
