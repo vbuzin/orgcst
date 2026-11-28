@@ -1,8 +1,22 @@
 //! Emphasis and verbatim markup: `*bold*`, `/italic/`, `_underline_`,
 //! `+strike-through+`, `~code~`, `=verbatim=`.
 //!
-//! Rules from `org-emphasis-regexp-components` and
-//! `org-element--parse-generic-emphasis`.
+//! Rules from `org-element--parse-generic-emphasis`, the same for all six:
+//!
+//! - PRE: the opener is at a line start, or follows a whitespace character or
+//!   one of `- ( ' " {`.
+//! - The opener is followed by a character that is not whitespace.
+//! - The closer is the first marker after that character that follows a
+//!   character that is not whitespace and is followed by POST: whitespace,
+//!   one of `- . , ; : ! ? ' " ) } \ [`, or the end of the line or region.
+//!   A marker that fails POST does not end the search.
+//!
+//! Whitespace is Emacs's whitespace syntax in an `org-mode` buffer
+//! ([`atoms::is_whitespace_syntax`]), not ASCII space and tab alone. The
+//! search runs to the end of the region the objects are parsed in (Org
+//! narrows to the paragraph or the parent object's contents), so a form may
+//! span any number of lines of one paragraph. The line limit in
+//! `org-emphasis-regexp-components` is fontification's, not the parser's.
 //!
 //! Emits (on success):
 //!   BOLD | ITALIC | UNDERLINE | STRIKE_THROUGH | CODE | VERBATIM
@@ -11,7 +25,8 @@
 //!
 //! Recognition and emit:
 //! - [`probe`] validates PRE, the opening border, the closer and its POST, and
-//!   carries the closer position. It is pure.
+//!   carries the closer position. It is pure apart from the closer miss memo
+//!   ([`MarkupCloserMissMemo`]), which records facts about the source only.
 //! - [`parse`] consumes the measured span with no rescan and no fail path.
 //!
 //! Recognition lives entirely in the probe because the `_` branch of
@@ -20,24 +35,35 @@
 //! A `parse` that consumed the opener before deciding would swallow the `_`.
 //! A rejected opener becomes a bare token through the dispatcher's `eat_any`.
 //!
-//! PRE/POST are plain predicates over cursor bytes and token views; region
-//! start is parser state set by `parse_inline` ([`Parser::at_region_start`]).
+//! PRE/POST are plain predicates over source characters and token views;
+//! region start is parser state set by `parse_inline`
+//! ([`Parser::at_region_start`]).
 
-use crate::parser::grammar::drive::region;
+use crate::parser::grammar::drive::{atoms, region};
 use crate::parser::{Parser, Pos, TokenView};
 use crate::syntax::OrgSyntaxKind;
 
-/// Max NEWLINE tokens inside a markup span (Org default via emphasis components).
-const MAX_MARKUP_NEWLINES: usize = 1;
+/// Org PRE characters other than whitespace (`org-element--parse-generic-emphasis`).
+/// Line start and region start are separate context checks.
+const MARKUP_PRE_PUNCT: &str = "-('\"{";
 
-/// Org PRE byte set (`org-emphasis-regexp-components`), ASCII only.
-/// Line start / region start are separate context checks, not bytes here.
-const MARKUP_PRE_BYTES: &[u8] = b" \t-({'\"";
+/// Org POST characters other than whitespace (`org-element--parse-generic-emphasis`).
+/// Line end and region end are the `None` arm of [`post_ok`].
+const MARKUP_POST_PUNCT: &str = "-.,;:!?'\")}\\[";
 
-/// Org POST byte set (`org-emphasis-regexp-components`), ASCII only.
-/// Line end / region end are the `None | \n | \r` arms of [`post_ok_at`].
-/// The writer reads this set too, so the two cannot disagree on POST.
-pub(crate) const MARKUP_POST_BYTES: &[u8] = b" \t-.,;:!?')}[\\\"";
+/// Whether `c` may precede a markup opener (other than at a line or region
+/// start).
+#[inline]
+pub(crate) fn is_markup_pre(c: char) -> bool {
+    atoms::is_whitespace_syntax(c) || MARKUP_PRE_PUNCT.contains(c)
+}
+
+/// Whether `next` may follow a markup closer; `None` is the end of the
+/// region or the source.
+#[inline]
+pub(crate) fn post_ok(next: Option<char>) -> bool {
+    next.is_none_or(|c| atoms::is_whitespace_syntax(c) || MARKUP_POST_PUNCT.contains(c))
+}
 
 // ---------------------------------------------------------------------------
 // Public surface for the inlines dispatcher
@@ -73,7 +99,7 @@ fn markup_kind(k: OrgSyntaxKind) -> Option<(OrgSyntaxKind, bool)> {
     }
 }
 
-/// Pure probe: opener kind, PRE, opening border, and a closer with legal POST.
+/// Probe: opener kind, PRE, opening border, and a closer with legal POST.
 #[inline]
 pub(crate) fn probe(parser: &Parser) -> Option<MarkupShape> {
     let marker = parser.current();
@@ -81,19 +107,18 @@ pub(crate) fn probe(parser: &Parser) -> Option<MarkupShape> {
     if !pre_ok_here(parser) {
         return None;
     }
-    // Opening border: must not open onto whitespace or a line/region end.
-    // `kind_at` answers `EOF` past the cap, which `is_line_end_or_space` treats
-    // as a terminator.
+    // Opening border: the opener is followed by a character, under the
+    // region, that is not whitespace.
     let open = parser.here()?;
-    if open.kind_at(1).is_line_end_or_space() {
+    if open.next_char().is_none_or(atoms::is_whitespace_syntax) {
         return None;
     }
-    let closer = find_closer(open, marker)?;
+    let closer = find_closer(parser, open, marker)?;
     Some(MarkupShape {
         marker,
         node_kind,
         is_recursive,
-        closer: closer.pos(),
+        closer,
     })
 }
 
@@ -134,68 +159,118 @@ pub(crate) fn parse_markup(parser: &mut Parser) {
 }
 
 // ---------------------------------------------------------------------------
-// PRE / POST / closer (org-emphasis-regexp-components)
+// PRE / POST / closer
 // ---------------------------------------------------------------------------
 
-/// Markup opener PRE at the cursor: region/line start, or last preceding byte
-/// in the Org PRE set.
+/// Markup opener PRE at the cursor: region/line start, or a preceding
+/// character in Org's PRE set.
 ///
-/// The byte arm covers WHITESPACE / INDENT spaces, TEXT-ending PRE chars, and
-/// single-byte delimiter tokens such as `(` / `{`. Region-start accepts
-/// leading markup in a sub-view even when an outer delimiter precedes it.
+/// Region-start accepts leading markup in a sub-view even when an outer
+/// delimiter precedes it: Org parses objects with the buffer narrowed to the
+/// region, where `bolp` holds.
 #[inline]
 fn pre_ok_here(parser: &Parser) -> bool {
     parser.at_line_start()
         || parser.at_region_start()
-        || parser
-            .prev_byte()
-            .is_some_and(|b| MARKUP_PRE_BYTES.contains(&b))
+        || parser.prev_char().is_some_and(is_markup_pre)
 }
 
-/// Markup closer POST at a token: region/source end, line end, or an Org POST
-/// byte.
+/// Whether the marker token `t` closes markup by the source alone: it follows
+/// a character that is not whitespace and is followed by POST.
 ///
-/// `next_byte` is limit-safe: `None` at an active cap counts as region end
-/// even when outer source bytes remain.
+/// `next_char` is limit-safe: `None` at an active cap counts as region end
+/// even when outer source bytes remain. That is the only way the region
+/// changes the answer, and only for the last token under the cap.
 #[inline]
-fn post_ok_at(closer: TokenView) -> bool {
-    match closer.next_byte() {
-        None => true,
-        Some(b) => b == b'\n' || b == b'\r' || MARKUP_POST_BYTES.contains(&b),
-    }
+fn closes(t: TokenView) -> bool {
+    !t.prev_char().is_some_and(atoms::is_whitespace_syntax) && post_ok(t.next_char())
 }
 
-/// Search forward from the opener for a valid closer token.
+/// Search forward from the opener for the first closer of `marker`.
 ///
 /// `open` is the view at the opening delimiter, so the scan starts two tiles
-/// later: the immediate next tile cannot close (empty interior is rejected).
-/// A closer is the same marker kind, not preceded by narrow WHITESPACE, and
-/// with valid POST context. Stops at the newline budget (one interior NEWLINE)
-/// or the region end (`nth` is cap-bounded, so the walk cannot run away).
-fn find_closer<'a, 's>(
-    open: TokenView<'a, 's>,
-    marker: OrgSyntaxKind,
-) -> Option<TokenView<'a, 's>> {
-    let mut newlines = 0usize;
-    let mut k = 2usize;
-    while let Some(t) = open.nth(k) {
-        match t.kind() {
-            OrgSyntaxKind::NEWLINE => {
-                newlines += 1;
-                if newlines > MAX_MARKUP_NEWLINES {
-                    return None;
-                }
-            }
-            found if found == marker && !t.after_space() => {
-                // Closing border: marker not preceded by narrow WHITESPACE;
-                // POST byte context decides acceptance.
-                return post_ok_at(t).then_some(t);
-            }
-            _ => {}
+/// later: the immediate next tile cannot close (it is the character the
+/// opening border checked). A marker that fails the closing rule does not
+/// stop the search, which runs to the region end (`nth` is cap-bounded).
+///
+/// The miss memo keeps many unclosed openers in one paragraph linear: a
+/// token range already known to hold no closer is skipped. Only the last
+/// token under the cap can close because of the cap, so it is always tested.
+fn find_closer(parser: &Parser, open: TokenView, marker: OrgSyntaxKind) -> Option<Pos> {
+    let from = open.pos().index() + 2;
+    let end = parser.limit().index().min(parser.token_count());
+    if from >= end {
+        return None;
+    }
+    let memo = parser.markup_closer_miss.get();
+    let mut k = from;
+    if let Some(known_end) = memo.known_empty_from(marker, from) {
+        k = known_end.min(end - 1).max(from);
+        // The last token under the cap is tested even inside the known range:
+        // the cap may be what lets it close.
+    }
+    #[cfg(test)]
+    parser
+        .markup_closer_work
+        .set(parser.markup_closer_work.get() + (end - k));
+    while k < end {
+        if let Some(t) = open.nth(k - open.pos().index())
+            && t.kind() == marker
+            && closes(t)
+        {
+            return Some(t.pos());
         }
         k += 1;
     }
+    let mut memo = memo;
+    memo.record_miss(marker, from, end);
+    parser.markup_closer_miss.set(memo);
     None
+}
+
+/// Known closer-free token ranges for the six markup markers.
+///
+/// A miss under a cap records that tokens `[from, end)` hold no marker that
+/// closes by the source alone (a token that cannot close under a cap cannot
+/// close without one, so a miss is a fact about the source). A later search
+/// starting inside a recorded range skips to its end. A new miss that starts
+/// inside or at the end of the recorded range extends it; any other replaces
+/// it, so each paragraph's first miss becomes the active range. Finds leave
+/// the memo unchanged.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct MarkupCloserMissMemo {
+    /// Per marker (`*`, `/`, `_`, `+`, `~`, `=`), a token range `[from, end)`.
+    ranges: [Option<(usize, usize)>; 6],
+}
+
+impl MarkupCloserMissMemo {
+    fn slot(marker: OrgSyntaxKind) -> Option<usize> {
+        Some(match marker {
+            OrgSyntaxKind::STAR => 0,
+            OrgSyntaxKind::SLASH => 1,
+            OrgSyntaxKind::UNDERSCORE => 2,
+            OrgSyntaxKind::PLUS => 3,
+            OrgSyntaxKind::TILDE => 4,
+            OrgSyntaxKind::EQUALS => 5,
+            _ => return None,
+        })
+    }
+
+    /// The end of a known closer-free range holding token `from`.
+    fn known_empty_from(&self, marker: OrgSyntaxKind, from: usize) -> Option<usize> {
+        let (f, e) = self.ranges[Self::slot(marker)?]?;
+        (f..e).contains(&from).then_some(e)
+    }
+
+    fn record_miss(&mut self, marker: OrgSyntaxKind, from: usize, end: usize) {
+        let Some(i) = Self::slot(marker) else {
+            return;
+        };
+        self.ranges[i] = match self.ranges[i] {
+            Some((f, e)) if (f..=e).contains(&from) => Some((f, e.max(end))),
+            _ => Some((from, end)),
+        };
+    }
 }
 
 #[cfg(test)]
@@ -225,27 +300,32 @@ mod tests {
     // --- PRE/POST byte sets and boundary presets ---------------------------
 
     #[test]
-    fn pre_post_byte_membership() {
-        // Set coverage against org-emphasis-regexp-components.
-        for b in *b" \t-({'\"" {
-            assert!(super::MARKUP_PRE_BYTES.contains(&b), "pre {b:?}");
+    fn pre_post_membership() {
+        // Org's PRE and POST: whitespace syntax plus punctuation.
+        for c in [
+            ' ', '\t', '\n', '\u{a0}', '\u{2003}', '\u{3000}', '-', '(', '{', '\'', '"',
+        ] {
+            assert!(super::is_markup_pre(c), "pre {c:?}");
         }
-        assert!(!super::MARKUP_PRE_BYTES.contains(&b'x'));
-        assert!(!super::MARKUP_PRE_BYTES.contains(&b'a'));
-        assert!(!super::MARKUP_PRE_BYTES.contains(&b'\n'));
-
-        for b in *b" \t-.,;:!?')}[\\\"" {
-            assert!(super::MARKUP_POST_BYTES.contains(&b), "post {b:?}");
+        for c in ['x', 'a', ')', '}', '.', '\u{1680}', '\u{2014}'] {
+            assert!(!super::is_markup_pre(c), "not pre {c:?}");
         }
-        assert!(!super::MARKUP_POST_BYTES.contains(&b'x'));
-        assert!(!super::MARKUP_POST_BYTES.contains(&b'a'));
-        assert!(!super::MARKUP_POST_BYTES.contains(&b'\n'));
+        for c in [
+            ' ', '\t', '\n', '\r', '\u{c}', '\u{a0}', '\u{200b}', '\u{202f}', '-', '.', ',', ';',
+            ':', '!', '?', '\'', '"', ')', '}', '\\', '[',
+        ] {
+            assert!(super::post_ok(Some(c)), "post {c:?}");
+        }
+        assert!(super::post_ok(None), "region end is POST");
+        for c in ['x', 'a', ']', '(', '{', '*', '\u{1680}', '\u{2014}'] {
+            assert!(!super::post_ok(Some(c)), "not post {c:?}");
+        }
     }
 
     #[test]
-    fn post_ok_at_accepts_region_end_under_limit() {
-        // Closer POST must accept an active cap as region end even when outer
-        // source bytes remain (limit-safe next_byte).
+    fn closes_accepts_region_end_under_limit() {
+        // A closer's POST accepts an active cap as region end even when outer
+        // source bytes remain (limit-safe next_char).
         let mut p = make_parser("*b*x");
         // Tokens: STAR TEXT STAR TEXT("x"); cap before trailing "x".
         let cap = p
@@ -259,8 +339,8 @@ mod tests {
                 .and_then(|t| t.nth(2))
                 .expect("closer");
             assert_eq!(closer.kind(), OrgSyntaxKind::STAR);
-            assert_eq!(closer.next_byte(), None, "cap hides the outer byte");
-            assert!(super::post_ok_at(closer));
+            assert_eq!(closer.next_char(), None, "cap hides the outer byte");
+            assert!(super::closes(closer));
         });
         // Without the cap the outer letter is visible POST and rejects.
         let p_open = make_parser("*b*x");
@@ -268,7 +348,7 @@ mod tests {
             .token_view(p_open.cursor())
             .and_then(|t| t.nth(2))
             .expect("closer");
-        assert!(!super::post_ok_at(closer));
+        assert!(!super::closes(closer));
     }
 
     #[test]
@@ -281,9 +361,9 @@ mod tests {
             .token_view(p.cursor())
             .and_then(|t| t.nth(2))
             .expect("closer");
-        assert!(super::post_ok_at(closer));
+        assert!(super::closes(closer));
 
-        // After L_PAREN (PRE byte).
+        // After L_PAREN (PRE).
         let mut p2 = make_parser("a (*b*)");
         p2.eat_any(); // TEXT "a"
         p2.eat_any(); // WHITESPACE
@@ -291,7 +371,7 @@ mod tests {
         assert_eq!(p2.current(), OrgSyntaxKind::STAR);
         assert!(super::pre_ok_here(&p2));
 
-        // After L_BRACE (also in MARKUP_PRE_BYTES).
+        // After L_BRACE (also PRE).
         let mut p_brace = make_parser("a {*b*}");
         p_brace.eat_any(); // TEXT
         p_brace.eat_any(); // WHITESPACE
@@ -319,7 +399,7 @@ mod tests {
             .token_view(p4.cursor())
             .and_then(|t| t.nth(2))
             .expect("closer");
-        assert!(!super::post_ok_at(closer4));
+        assert!(!super::closes(closer4));
     }
 
     #[test]
@@ -371,23 +451,30 @@ mod tests {
     /// `{m}` is the marker byte; the body avoids marker bytes so one template
     /// is valid for all six forms.
     const ACCEPTED: &[&str] = &[
-        "{m}hello{m}",         // plain body
-        "{m}b{m} ",            // POST space
-        "{m}b{m}\nmore",       // POST line end
-        "{m}b{m}.",            // POST punctuation
-        "{m}b{m},",            //
-        "{m}b{m})",            //
-        "{m}first\nsecond{m}", // one interior newline is allowed
+        "{m}hello{m}",                 // plain body
+        "{m}b{m} ",                    // POST space
+        "{m}b{m}\nmore",               // POST line end
+        "{m}b{m}.",                    // POST punctuation
+        "{m}b{m},",                    //
+        "{m}b{m})",                    //
+        "{m}first\nsecond{m}",         // interior newline
+        "{m}one\ntwo\nthree\nfour{m}", // no line limit in the parser
+        "{m}a{m}b{m} ",                // a marker failing POST does not stop the search
+        "{m}b{m}\u{a0}x",              // POST no-break space
     ];
 
     /// Border / POST violations that must NOT form the node, for every marker.
     const REJECTED: &[&str] = &[
-        "{m} hello{m}",  // space after opener
-        "{m}hello {m}",  // space before closer
-        "{m}hello\t{m}", // tab before closer (narrow whitespace)
-        "{m}{m}",        // empty body
-        "{m}b{m}x",      // POST letter after closer
-        "{m}a\n\nb{m}",  // two interior newlines exceed the limit
+        "{m} hello{m}",      // space after opener
+        "{m}hello {m}",      // space before closer
+        "{m}hello\t{m}",     // tab before closer
+        "{m}hello\n{m}.",    // line break before closer
+        "{m}hello\n  {m}.",  // indent before closer
+        "{m}\u{a0}hello{m}", // no-break space after opener
+        "{m}hello\u{a0}{m}", // no-break space before closer
+        "{m}{m}",            // empty body
+        "{m}b{m}x",          // POST letter after closer
+        "{m}b{m}\u{2014}",   // an em dash is not POST
         "{m}no close here",
     ];
 
@@ -429,7 +516,7 @@ mod tests {
     fn rejected_templates_round_trip_as_plain_text() {
         for &(marker, kind, _) in MARKUP_FORMS {
             for template in REJECTED {
-                let src = format!("{}\n", expand(template, marker));
+                let src = format!("x {}\n", expand(template, marker));
                 let root = crate::tests::parse_document_tree(&src);
                 assert_eq!(crate::tests::tree_text(&root), src, "roundtrip {src:?}");
                 assert!(
@@ -503,6 +590,45 @@ mod tests {
         // Delimiter token accounting for the representative marker.
         let (_, ev, _) = results_of("*hello*");
         assert_eq!(token_count(&ev, OrgSyntaxKind::STAR), 2);
+    }
+
+    #[test]
+    fn unicode_whitespace_is_pre_and_post() {
+        // Emacs's whitespace syntax in an org-mode buffer, beyond ASCII.
+        for ws in [
+            '\u{a0}', '\u{2003}', '\u{200b}', '\u{202f}', '\u{205f}', '\u{3000}',
+        ] {
+            for &(marker, kind, _) in MARKUP_FORMS {
+                let src = format!("x{ws}{marker}b{marker}{ws}y\n");
+                let root = crate::tests::parse_document_tree(&src);
+                assert_eq!(
+                    crate::tests::nodes_of_kind(&root, kind).len(),
+                    1,
+                    "{kind:?} in {src:?}"
+                );
+            }
+        }
+        // U+1680 is a space in Unicode but not in Emacs's syntax table.
+        let root = crate::tests::parse_document_tree("x\u{1680}*b* y\n");
+        assert_eq!(crate::tests::nodes_of_kind(&root, OrgSyntaxKind::BOLD), vec![]);
+    }
+
+    #[test]
+    fn markup_closer_work_is_linear_for_unclosed() {
+        // N unclosed openers in one paragraph: each search would run to the
+        // paragraph end; the miss memo makes later searches skip the range.
+        let work = |n: usize| {
+            let src = format!("{}end\n", "*a ".repeat(n));
+            let mut p = make_parser(&src);
+            crate::parser::grammar::drive::document::parse_document(&mut p);
+            p.markup_closer_work.get()
+        };
+        let small = work(200);
+        let large = work(2000);
+        assert!(
+            large <= small * 10 + 100,
+            "closer work must scale linearly: {small} for 200, {large} for 2000"
+        );
     }
 
     // --- Failure to form markup: the probe declines, the opener stays bare ---

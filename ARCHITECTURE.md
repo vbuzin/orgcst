@@ -305,7 +305,7 @@ the default re-enable stack overflow and are for tests only.
 
 ### Performance guards
 
-Three superlinear shapes were found by measurement and fixed. Each has a
+Four superlinear shapes are known and fixed. Each has a
 deterministic guard counting work, not a timing test:
 
 | Shape | Guard |
@@ -313,6 +313,7 @@ deterministic guard counting work, not a timing test:
 | Paragraph termination over many frame-shaped lines | `unclosed_frame_openers_frame_end_work_is_linear` |
 | Many unclosed `#+begin_a` against many `#+end_b` | `mismatched_underscore_ends_do_not_scale_with_opener_count` |
 | Many unclosed `\(` / `\[` openers | `math_closer_work_is_linear_for_unclosed` (a miss memo of known-empty ranges) |
+| Many unclosed emphasis openers in one paragraph | `markup_closer_work_is_linear_for_unclosed` (a miss memo of closer-free token ranges per marker) |
 
 Plain prose parses at tens of MB/s in release on a laptop. That figure is a
 sanity anchor, not a budget.

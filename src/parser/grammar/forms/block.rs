@@ -746,16 +746,17 @@ mod tests {
         }
     }
 
-    /// A verse body can offer markup a span with two or more newlines, which
-    /// paragraph content never does (it stops at a blank line). Org's emphasis
-    /// newline budget still applies, so emphasis cannot bind across stanzas.
+    /// A verse body is one object region, blank lines included, so emphasis
+    /// binds across lines and stanzas as Org parses it: the parser has no
+    /// line limit for emphasis.
     #[test]
-    fn verse_emphasis_respects_newline_budget() {
+    fn verse_emphasis_spans_the_whole_body() {
         let cases: &[(&str, bool)] = &[
             ("*a*", true),
-            ("*a\nb*", true),     // one interior newline: within budget
-            ("*a\nb\nc*", false), // two newlines: over budget
-            ("*a\n\nb*", false),  // blank line is two newlines
+            ("*a\nb*", true),
+            ("*a\nb\nc*", true),
+            ("*a\n\nb*", true), // across a blank line
+            ("*a\n\n*", false), // a line break before the closer
         ];
         for &(body, want_bold) in cases {
             let src = format!("#+begin_verse\n{body}\n#+end_verse\n");

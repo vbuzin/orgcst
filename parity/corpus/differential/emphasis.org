@@ -1,0 +1,77 @@
+Bold over three lines: *one
+two
+three* and on.
+
+Italic over four lines: /one
+two
+three
+four/ and on.
+
+Code past a marker that cannot close: ~a~b~ x.
+
+Code past an escaped marker: x ~a\~b~ y.
+
+Verbatim past a marker that cannot close: =a=b= x.
+
+Bold past a closer followed by a letter: *a*b* c.
+
+Strike past a closer followed by a letter: +a+b+ c.
+
+Bold whose closer follows a star: *a** x.
+
+Three stars: ***
+
+Bold past a closer inside a link: *a [[x][y*]] z* w.
+
+No closer after a line break: *a
+*, x.
+
+No closer after an indented line break: *a
+  *, x.
+
+No verbatim closer after a line break: =a
+=. x.
+
+Tab inside: *a	b* x.
+
+Brackets around: (*a*) {*a*} "*a*" *a*\ *a*[ x.
+
+Not before a closing bracket: *a*] x.
+
+Overlapping: *a /b* c/ d.
+
+Overlapping the other way: /a *b/ c* d.
+
+Before a non-breaking space: *a* x.
+
+After a non-breaking space: x *a* y.
+
+Opening onto a non-breaking space: * a* y.
+
+Closing after a non-breaking space: *a * y.
+
+Em space before: x *a* y, and after: *b* y.
+
+Narrow no-break space: x /a/ y; ideographic space: x　=a=　y.
+
+Zero width space: x​~a~​y; thin space x +a+ y.
+
+Not whitespace (ogham space mark): x *a* y and *b* y.
+
+An em dash is not POST: *a*— x.
+
+Form feed after: *a* x.
+
+- An item's paragraph: *a
+  b* c.
+
+#+begin_verse
+A verse: *a
+
+b* across a blank line.
+#+end_verse
+
+| a cell *a | b* | /c/ |
+
+* A title *a
+ b* is one line

@@ -434,6 +434,27 @@ impl<'a, 's> TokenView<'a, 's> {
         (end < self.p.source().len()).then(|| self.p.source().as_bytes()[end])
     }
 
+    /// The first *visible* source character after this token.
+    ///
+    /// [`Self::next_byte`] for checks that need the whole character. `None`
+    /// under the same conditions: a region end is not a character.
+    pub(crate) fn next_char(&self) -> Option<char> {
+        let next = (self.idx as usize) + 1;
+        if next >= self.cap as usize {
+            return None;
+        }
+        let end = usize::from(self.p.token_range(self.idx as usize).end());
+        self.p.source()[end..].chars().next()
+    }
+
+    /// The source character immediately before this token; `None` at the
+    /// start of the source. Not limited by the region: callers ask only about
+    /// tokens whose predecessor is inside it.
+    pub(crate) fn prev_char(&self) -> Option<char> {
+        let start = usize::from(self.p.token_range(self.idx as usize).start());
+        self.p.source()[..start].chars().next_back()
+    }
+
     /// Whether the previous token is `WHITESPACE` (narrow: not INDENT/NEWLINE).
     pub(crate) fn after_space(&self) -> bool {
         self.prev_kind() == Some(OrgSyntaxKind::WHITESPACE)

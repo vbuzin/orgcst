@@ -174,6 +174,14 @@ pub(crate) struct Parser<'s> {
     /// of rescanning. Successful finds leave the memo unchanged.
     pub(crate) math_closer_miss: Cell<grammar::forms::latex::MathCloserMissMemo>,
 
+    /// Known closer-free token ranges for markup markers.
+    ///
+    /// Type and policy live in [`grammar::forms::markup`]: a markup closer
+    /// search runs to the region end, so N unclosed openers in one paragraph
+    /// would each rescan it. A miss records the range it searched; a later
+    /// search starting inside it skips to its end.
+    pub(crate) markup_closer_miss: Cell<grammar::forms::markup::MarkupCloserMissMemo>,
+
     /// Test-only work counter for frame-end amortisation assertions.
     #[cfg(test)]
     pub(crate) frame_end_work: Cell<usize>,
@@ -184,6 +192,10 @@ pub(crate) struct Parser<'s> {
     /// `math_closer_work_is_linear_for_unclosed`.
     #[cfg(test)]
     pub(crate) math_closer_work: Cell<usize>,
+
+    /// Test-only: tokens examined by markup closer searches.
+    #[cfg(test)]
+    pub(crate) markup_closer_work: Cell<usize>,
 }
 
 impl<'s> Parser<'s> {
@@ -213,10 +225,13 @@ impl<'s> Parser<'s> {
             outline_nesting: 0,
             frame_ends: RefCell::new(None),
             math_closer_miss: Cell::new(grammar::forms::latex::MathCloserMissMemo::default()),
+            markup_closer_miss: Cell::new(grammar::forms::markup::MarkupCloserMissMemo::default()),
             #[cfg(test)]
             frame_end_work: Cell::new(0),
             #[cfg(test)]
             math_closer_work: Cell::new(0),
+            #[cfg(test)]
+            markup_closer_work: Cell::new(0),
         }
     }
 

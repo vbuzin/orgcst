@@ -42,6 +42,25 @@ pub(crate) fn is_word_char(c: char) -> bool {
     }
 }
 
+/// Whether `c` has whitespace syntax in an `org-mode` buffer: what `[:space:]`
+/// and `\s-` match there.
+///
+/// ASCII reads [`ASCII_SYNTAX`] (tab, newline, form feed, carriage return and
+/// space). The non-ASCII members are every other character Emacs reports
+/// for `[[:space:]]` in an `org-mode` buffer under `emacs -Q`, probed over all
+/// of Unicode from the parity image: U+00A0, U+2000 to U+200B, U+202F,
+/// U+205F and U+3000.
+#[inline]
+pub(crate) fn is_whitespace_syntax(c: char) -> bool {
+    match ascii_syntax(c) {
+        Some(class) => class == b' ',
+        None => matches!(
+            c,
+            '\u{a0}' | '\u{2000}'..='\u{200b}' | '\u{202f}' | '\u{205f}' | '\u{3000}'
+        ),
+    }
+}
+
 /// Emacs `\<` at the cursor: a word character follows, and the character
 /// before is not one.
 ///

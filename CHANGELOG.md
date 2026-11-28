@@ -84,6 +84,15 @@ is what Org does with a value, not its syntax.
   keep the elements it was given: a verse holds only text, so a list or a
   block wrapped in one, or a quote holding them renamed to one, is
   `NotAllowedHere`.
+- Emphasis, code and verbatim are recognised as `org-element` parses them.
+  A form may span any number of lines of its paragraph, a verse body or an
+  item (the one-line limit was fontification's, not the parser's). A
+  marker that cannot close, because the character after it is not POST,
+  no longer ends the search: `~a~b~ x` is code holding `a~b`. A marker
+  after a line break or an indentation does not close. Whitespace in PRE,
+  POST and at both borders is Emacs's whitespace syntax, so U+00A0, U+2000
+  to U+200B, U+202F, U+205F, U+3000 and form feed count. A memo of
+  closer-free ranges keeps many unclosed openers in one paragraph linear.
 
 ## [0.2.0] - 2026-11-24
 
