@@ -63,6 +63,9 @@ pub enum ObjectInput {
         /// and verbatim, which Org never escapes ([`crate::markup`]).
         contents: String,
     },
+    /// A timestamp, written as [`crate::timestamp`] writes it: a date, a
+    /// range, a time span, a repeater. It holds no text, so it never wraps.
+    Timestamp(crate::TimestampInput),
 }
 
 impl ObjectInput {
@@ -74,6 +77,7 @@ impl ObjectInput {
             Self::RadioTarget { .. } => OrgSyntaxKind::RADIO_TARGET,
             Self::Target { .. } => OrgSyntaxKind::TARGET,
             Self::Markup { kind, .. } => kind.syntax_kind(),
+            Self::Timestamp(_) => OrgSyntaxKind::TIMESTAMP,
         }
     }
 
@@ -88,6 +92,7 @@ impl ObjectInput {
             Self::RadioTarget { .. } => (OrgSyntaxKind::RADIO_TARGET, None),
             Self::Target { .. } => (OrgSyntaxKind::TARGET, None),
             Self::Markup { kind, .. } => (kind.syntax_kind(), None),
+            Self::Timestamp(_) => (OrgSyntaxKind::TIMESTAMP, None),
         }
     }
 }
@@ -464,6 +469,7 @@ fn render_whole(object: &ObjectInput) -> Result<String, OperationError> {
             }
             Ok(render_markup(*kind, contents))
         }
+        ObjectInput::Timestamp(input) => crate::timestamp(input),
     }
 }
 
@@ -507,6 +513,7 @@ fn render_around(object: &ObjectInput, content: &str) -> Result<(String, String)
             let m = kind.marker().to_string();
             Ok((m.clone(), m))
         }
+        ObjectInput::Timestamp(_) => Err(OperationError::InvalidText),
     }
 }
 
@@ -1188,5 +1195,61 @@ mod tests {
         assert!(!cell.contains(OrgSyntaxKind::LINE_BREAK));
         assert!(!cell.contains(OrgSyntaxKind::PARAGRAPH), "not an object");
         assert!(cell.iter().all(crate::ast::Object::can_cast));
+    }
+
+    fn stamp(shape: crate::TimestampShape, day: u8, end: Option<u8>) -> ObjectInput {
+        let point = |d: u8| crate::TimestampPoint {
+            year: 2026,
+            month: 12,
+            day: d,
+            hour: None,
+            minute: None,
+        };
+        ObjectInput::Timestamp(crate::TimestampInput {
+            shape,
+            start: Some(point(day)),
+            end: end.map(point),
+            repeater: None,
+            delay: None,
+            diary_sexp: None,
+            day_name: None,
+            end_day_name: None,
+        })
+    }
+
+    #[test]
+    fn a_timestamp_is_written_in_a_sentence() {
+        use crate::TimestampShape;
+        assert_eq!(
+            insert(
+                "Meet on  then.\n",
+                8,
+                stamp(TimestampShape::Active, 4, None)
+            )
+            .as_deref(),
+            Ok("Meet on <2026-12-04> then.\n")
+        );
+        assert_eq!(
+            insert("Away \n", 5, stamp(TimestampShape::ActiveRange, 1, Some(3))).as_deref(),
+            Ok("Away <2026-12-01>--<2026-12-03>\n")
+        );
+        assert_eq!(
+            insert("Seen \n", 5, stamp(TimestampShape::Inactive, 4, None)).as_deref(),
+            Ok("Seen [2026-12-04]\n")
+        );
+        // In a block of code it is the code's text, not an object.
+        assert!(matches!(
+            insert(
+                "#+begin_src sh\nx\n#+end_src\n",
+                16,
+                stamp(TimestampShape::Active, 4, None)
+            ),
+            Err(OperationError::NotAllowedHere { .. })
+        ));
+        // It holds no text, so it never wraps.
+        assert_eq!(
+            wrap("a b c\n", "b", stamp(TimestampShape::Active, 4, None)),
+            Err(OperationError::InvalidText)
+        );
     }
 }

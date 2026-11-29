@@ -54,6 +54,11 @@ is what Org does with a value, not its syntax.
 
 ### Added
 
+- `ObjectInput::Timestamp(TimestampInput)`: a timestamp written into a
+  sentence through `InsertObject`, as `timestamp` writes it (a date, a
+  time span, a range of days, a repeater, active or inactive), at any
+  place whose objects include one. It holds no text, so `WrapInObject`
+  refuses it with `InvalidText`.
 - `ObjectInput::Markup { kind, contents }`: bold, italic, underline,
   strike-through, code and verbatim through `InsertObject`, `WrapInObject`
   and `UnwrapObject`. Emphasis contents are Org text; code and verbatim
