@@ -108,6 +108,19 @@ pub struct TimestampInput {
     pub end_day_name: Option<String>,
 }
 
+/// A clock line's contents: `CLOCK: [ts]` while it runs, or
+/// `CLOCK: [ts]--[ts] =>  H:MM` once it is closed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClockInput {
+    /// An inactive point for a running clock
+    /// ([`TimestampShape::Inactive`]), or an inactive range for a closed one
+    /// ([`TimestampShape::InactiveRange`]).
+    pub timestamp: TimestampInput,
+    /// For a closed clock, the duration written after `=>`, in whole
+    /// minutes; `None` for a running one.
+    pub minutes: Option<u32>,
+}
+
 /// Spec for a newly inserted heading. The level is written as given: compile
 /// does not adjust the stars to the destination.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -599,6 +612,26 @@ pub enum Operation {
         value: Option<String>,
     },
 
+    /// Write a clock line first in the drawer named `drawer` under a heading
+    /// or an inline task, as `org-clock-in` writes a new clock first. When
+    /// the entry has no such drawer, the drawer is written with the line in
+    /// it where a log drawer goes ([`crate::Task::log_drawer_insert_point`]):
+    /// after the property drawer, else after the planning line, else after
+    /// the heading. The line is written by [`crate::clock`].
+    ///
+    /// [`OperationError::InvalidClock`] for a clock the writer refuses,
+    /// [`OperationError::InvalidTimestamp`] for its stamps, and
+    /// [`OperationError::InvalidText`] for a drawer name that would not read
+    /// back as one.
+    InsertClock {
+        /// The heading or inline task.
+        target: NodeRef,
+        /// The drawer's name, between its colons (`LOGBOOK`).
+        drawer: String,
+        /// The line.
+        clock: ClockInput,
+    },
+
     /// Replace `range` with `replacement`, for typing, pasting or any change
     /// the caller computes itself. Identical bytes compile to an empty set.
     ReplaceText {
@@ -674,6 +707,10 @@ pub enum OperationError {
     InvalidPlanning,
     /// Timestamp spec failed synthesis.
     InvalidTimestamp(TimestampProblem),
+    /// A clock line's shape and its duration disagree: a running clock is
+    /// an inactive point with no duration, a closed one an inactive range
+    /// with one.
+    InvalidClock,
     /// Keyword value is not writable.
     InvalidKeyword,
     /// Link path, description, or shape is not writable.
@@ -746,6 +783,7 @@ impl fmt::Display for OperationError {
             Self::InvalidPropertyValue(s) => write!(f, "invalid value for property {s:?}"),
             Self::InvalidPlanning => write!(f, "planning line cannot be synthesised"),
             Self::InvalidTimestamp(p) => write!(f, "timestamp is not writable: {p:?}"),
+            Self::InvalidClock => write!(f, "clock line's shape and duration disagree"),
             Self::InvalidKeyword => write!(f, "keyword value is not writable"),
             Self::InvalidLink => write!(f, "link cannot be rewritten"),
             Self::InvalidMarkup(p) => write!(f, "markup is not writable: {p:?}"),
@@ -867,6 +905,7 @@ pub(crate) fn map_synthesis(err: SynthesisError) -> OperationError {
 /// let edits = compile(&doc, &op).expect("DONE is in the default vocabulary");
 /// assert_eq!(doc.apply(&edits).write(), "* DONE Ship it\n");
 /// ```
+#[allow(clippy::too_many_lines)] // one arm per operation
 pub fn compile(doc: &Document, op: &Operation) -> Result<EditSet, OperationError> {
     match op {
         Operation::SetTodoState { target, state } => {
@@ -922,6 +961,11 @@ pub fn compile(doc: &Document, op: &Operation) -> Result<EditSet, OperationError
             object::compile_convert_link_shape(doc, *target, *to)
         }
         Operation::InsertObject { at, object } => insert::compile_insert_object(doc, *at, object),
+        Operation::InsertClock {
+            target,
+            drawer,
+            clock,
+        } => metadata::compile_insert_clock(doc, *target, drawer, clock),
         Operation::WrapInObject { range, object } => {
             insert::compile_wrap_in_object(doc, *range, object)
         }
@@ -1366,6 +1410,16 @@ pub(crate) fn assert_envelope(doc: &Document, op: &Operation, set: &EditSet) {
             let link = Link::cast(target.resolve(doc).expect("live link")).expect("LINK");
             assert_construct_envelope(set, link.range(), &[]);
         }
+        Operation::InsertClock { target, drawer, .. } => {
+            // One line, written first in the drawer, or the drawer with it
+            // where a log drawer goes.
+            let task = locate::resolve_task(doc, *target).expect("live entry");
+            let dest = task.drawer(drawer).map_or_else(
+                || task.log_drawer_insert_point(),
+                |d| d.log_prepend_insert_point(),
+            );
+            assert_empty_inserts_at(set, &[dest.offset()]);
+        }
         Operation::InsertObject { at, .. } => {
             assert_edits_allowed(set, &[TextRange::empty(*at)]);
         }
@@ -1582,6 +1636,7 @@ mod tests {
             OperationError::InvalidTag("a b".into()),
             OperationError::InvalidTitle(TitleProblem::TodoKeyword),
             OperationError::InvalidLevel,
+            OperationError::InvalidClock,
             OperationError::CannotPromote,
             OperationError::WouldBreakInlineTask,
             OperationError::WouldContainSelf,

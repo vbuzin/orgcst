@@ -6,6 +6,7 @@
 //! compile.
 
 mod argument;
+mod clock;
 mod escape;
 mod heading;
 mod markup;
@@ -18,6 +19,7 @@ mod timestamp;
 mod equal;
 
 pub use argument::{ArgumentProblem, argument_words, arguments, set_argument, variables};
+pub use clock::clock;
 pub use escape::is_valid_tag_name;
 pub use heading::{TitleProblem, tag_group, title_is_writable, title_problem};
 pub use markup::{MarkupProblem, markup};

@@ -42,6 +42,29 @@ impl Clock {
     pub fn duration(&self) -> Option<TextRange> {
         clock_duration_range(self.syntax())
     }
+
+    /// The duration after `=>` in whole minutes (`1:35` is 95), when the
+    /// shape has one that reads as hours and minutes.
+    #[must_use]
+    pub fn minutes(&self) -> Option<u32> {
+        let range = clock_duration_value_range(self.syntax())?;
+        let start = self.syntax().text_range().start();
+        let text = self.syntax().text().to_string();
+        let value =
+            text.get(usize::from(range.start() - start)..usize::from(range.end() - start))?;
+        let (hours, minutes) = value.trim().split_once(':')?;
+        let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+        if !digits(hours) || !digits(minutes) {
+            return None;
+        }
+        let minutes: u32 = minutes.parse().ok()?;
+        (minutes < 60).then_some(())?;
+        hours
+            .parse::<u32>()
+            .ok()?
+            .checked_mul(60)?
+            .checked_add(minutes)
+    }
 }
 
 impl HasParts for Clock {

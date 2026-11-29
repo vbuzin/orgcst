@@ -2,7 +2,7 @@
 
 use super::empty_edit_set;
 use super::locate::resolve_task;
-use super::{PlanningPatch, PropertyEdit, SlotPatch, TimestampInput, map_synthesis};
+use super::{ClockInput, PlanningPatch, PropertyEdit, SlotPatch, TimestampInput, map_synthesis};
 use crate::ast::{
     AstNode, HasParts, InsertPoint, Planning, PlanningPart, PropertyDrawer, Timestamp,
 };
@@ -11,7 +11,7 @@ use crate::writer::{
     NodePropertySpec, PlanningKeywordSpec, is_valid_property_key, render_node_property,
     render_planning_line, render_planning_slot, render_property_drawer, wrap_insert,
 };
-use crate::{Document, NodeRef, OperationError, OrgSyntaxKind, TextRange};
+use crate::{Bias, Document, NodeRef, OperationError, OrgSyntaxKind, TextRange};
 
 pub(super) fn compile_set_property(
     doc: &Document,
@@ -103,6 +103,63 @@ fn compile_property_set(
         TextRange::empty(insert.offset()),
         wrap_insert(insert, &drawer),
     )?)
+}
+
+/// A clock line first in the entry's drawer named `drawer`, the drawer
+/// written with it where a log drawer goes when there is none. The result
+/// is read back: the entry's drawer of that name holds the line first.
+pub(super) fn compile_insert_clock(
+    doc: &Document,
+    target: NodeRef,
+    drawer: &str,
+    clock: &ClockInput,
+) -> Result<EditSet, OperationError> {
+    let task = resolve_task(doc, target)?;
+    if drawer.is_empty()
+        || !drawer
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(OperationError::InvalidText);
+    }
+    let line = crate::clock(clock)?;
+    let (dest, text) = match task.drawer(drawer) {
+        Some(d) => (d.log_prepend_insert_point(), format!("{line}\n")),
+        None => (
+            task.log_drawer_insert_point(),
+            format!(":{drawer}:\n{line}\n:END:\n"),
+        ),
+    };
+    let set = EditSet::single(
+        doc.source(),
+        TextRange::empty(dest.offset()),
+        wrap_insert(dest, &text),
+    )?;
+    let after = crate::parse_with(&set.apply_to_text(doc.source()), doc.config());
+    let start = set.map_offset(task.syntax().text_range().start(), Bias::Right);
+    let reads = after
+        .root()
+        .descendants()
+        .filter(|n| {
+            matches!(
+                n.kind(),
+                OrgSyntaxKind::OUTLINE | OrgSyntaxKind::INLINE_TASK
+            ) && n.text_range().start() == start
+        })
+        .find_map(|n| match n.kind() {
+            OrgSyntaxKind::OUTLINE => crate::Outline::cast(n).map(crate::Task::from),
+            _ => crate::InlineTask::cast(n).map(crate::Task::from),
+        })
+        .and_then(|t| t.drawer(drawer))
+        .and_then(|d| d.syntax().descendants().find_map(crate::Clock::cast))
+        .is_some_and(|c| after.slice(c.range()).trim_end() == line);
+    if !reads {
+        return Err(OperationError::NotAllowedHere {
+            kind: OrgSyntaxKind::CLOCK,
+            scope: task.syntax().kind(),
+        });
+    }
+    Ok(set)
 }
 
 pub(super) fn compile_set_planning(
@@ -321,6 +378,77 @@ mod tests {
             day_name: None,
             end_day_name: None,
         }
+    }
+
+    fn running(hour: u8) -> ClockInput {
+        let mut timestamp = inactive_ymd(2026, 11, 30);
+        if let Some(start) = timestamp.start.as_mut() {
+            start.hour = Some(hour);
+        }
+        ClockInput {
+            timestamp,
+            minutes: None,
+        }
+    }
+
+    fn insert_clock(src: &str, clock: ClockInput) -> String {
+        let doc = parse(src);
+        compile_write(
+            &doc,
+            &Operation::InsertClock {
+                target: heading_ref(&doc),
+                drawer: "LOGBOOK".to_owned(),
+                clock,
+            },
+        )
+        .1
+    }
+
+    #[test]
+    fn a_clock_line_goes_first_in_the_logbook() {
+        assert_eq!(
+            insert_clock("* T\n:LOGBOOK:\nCLOCK: => 1:00\n:END:\nText\n", running(9)),
+            "* T\n:LOGBOOK:\nCLOCK: [2026-11-30 09:00]\nCLOCK: => 1:00\n:END:\nText\n"
+        );
+    }
+
+    #[test]
+    fn a_logbook_is_made_where_org_makes_one() {
+        assert_eq!(
+            insert_clock("* T\nText\n", running(9)),
+            "* T\n:LOGBOOK:\nCLOCK: [2026-11-30 09:00]\n:END:\nText\n"
+        );
+        assert_eq!(
+            insert_clock(
+                "* T\nSCHEDULED: <2026-11-30>\n:PROPERTIES:\n:A: 1\n:END:\n",
+                running(9)
+            ),
+            "* T\nSCHEDULED: <2026-11-30>\n:PROPERTIES:\n:A: 1\n:END:\n:LOGBOOK:\nCLOCK: [2026-11-30 09:00]\n:END:\n"
+        );
+        assert_eq!(
+            insert_clock("* T", running(9)),
+            "* T\n:LOGBOOK:\nCLOCK: [2026-11-30 09:00]\n:END:\n"
+        );
+    }
+
+    #[test]
+    fn a_clock_refuses_a_drawer_name_and_a_wrong_shape() {
+        let doc = parse("* T\n");
+        let op = |drawer: &str, clock: ClockInput| Operation::InsertClock {
+            target: heading_ref(&doc),
+            drawer: drawer.to_owned(),
+            clock,
+        };
+        assert_eq!(
+            compile(&doc, &op("LOG BOOK", running(9))).err(),
+            Some(OperationError::InvalidText)
+        );
+        let mut wrong = running(9);
+        wrong.minutes = Some(3);
+        assert_eq!(
+            compile(&doc, &op("LOGBOOK", wrong)).err(),
+            Some(OperationError::InvalidClock)
+        );
     }
 
     fn patch(

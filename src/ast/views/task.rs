@@ -5,6 +5,7 @@
 //! is the `OUTLINE` node, not the `HEADING` that holds the stars. A bare
 //! `HEADING` does not cast.
 
+use super::drawer::Drawer;
 use super::heading::{HEADLINE_PARTS, HeadingPart, Headline, headline_part_span};
 use super::inline_task::InlineTask;
 use super::outline::Outline;
@@ -109,6 +110,17 @@ impl Task {
         match self {
             Self::Outline(o) => o.property_drawer(),
             Self::InlineTask(t) => t.property_drawer(),
+        }
+    }
+
+    /// The first drawer named `name` (ASCII caseless) among the entry's own
+    /// elements: for an outline, its section's; for an inline task, its
+    /// body's. The property drawer never matches.
+    #[must_use]
+    pub fn drawer(&self, name: &str) -> Option<Drawer> {
+        match self {
+            Self::Outline(o) => o.section().and_then(|s| s.drawer(name)),
+            Self::InlineTask(t) => t.drawer(name),
         }
     }
 

@@ -54,6 +54,16 @@ is what Org does with a value, not its syntax.
 
 ### Added
 
+- `clock` and `ClockInput`: a clock line as Org writes it, `CLOCK: [ts]`
+  while it runs and `CLOCK: [ts]--[ts] =>  H:MM` once closed, the hours in
+  two columns as `org-clock-out` writes them. A shape and a duration that
+  disagree are `OperationError::InvalidClock`.
+- `Operation::InsertClock`: a clock line first in an entry's drawer of a
+  given name, the drawer written with it where a log drawer goes when the
+  entry has none; read back before it is returned.
+- `Clock::minutes`: a clock line's duration in whole minutes.
+- `Task::drawer`: an entry's drawer by name, for a heading and an inline
+  task alike.
 - `ObjectInput::Timestamp(TimestampInput)`: a timestamp written into a
   sentence through `InsertObject`, as `timestamp` writes it (a date, a
   time span, a range of days, a repeater, active or inactive), at any
