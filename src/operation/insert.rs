@@ -66,6 +66,13 @@ pub enum ObjectInput {
     /// A timestamp, written as [`crate::timestamp`] writes it: a date, a
     /// range, a time span, a repeater. It holds no text, so it never wraps.
     Timestamp(crate::TimestampInput),
+    /// A footnote reference, `[fn:LABEL]`, its definition elsewhere. The
+    /// label is one or more word characters, `-` or `_`, as Org's labels
+    /// are. It holds no text, so it never wraps.
+    FootnoteReference {
+        /// The label, without `fn:`.
+        label: String,
+    },
 }
 
 impl ObjectInput {
@@ -78,6 +85,7 @@ impl ObjectInput {
             Self::Target { .. } => OrgSyntaxKind::TARGET,
             Self::Markup { kind, .. } => kind.syntax_kind(),
             Self::Timestamp(_) => OrgSyntaxKind::TIMESTAMP,
+            Self::FootnoteReference { .. } => OrgSyntaxKind::FOOTNOTE_REFERENCE,
         }
     }
 
@@ -93,6 +101,7 @@ impl ObjectInput {
             Self::Target { .. } => (OrgSyntaxKind::TARGET, None),
             Self::Markup { kind, .. } => (kind.syntax_kind(), None),
             Self::Timestamp(_) => (OrgSyntaxKind::TIMESTAMP, None),
+            Self::FootnoteReference { .. } => (OrgSyntaxKind::FOOTNOTE_REFERENCE, None),
         }
     }
 }
@@ -470,7 +479,22 @@ fn render_whole(object: &ObjectInput) -> Result<String, OperationError> {
             Ok(render_markup(*kind, contents))
         }
         ObjectInput::Timestamp(input) => crate::timestamp(input),
+        ObjectInput::FootnoteReference { label } => {
+            if !is_footnote_label(label) {
+                return Err(OperationError::InvalidText);
+            }
+            Ok(format!("[fn:{label}]"))
+        }
     }
+}
+
+/// Whether `label` is a footnote label as Org reads one: word characters,
+/// `-` and `_`, at least one.
+pub(crate) fn is_footnote_label(label: &str) -> bool {
+    !label.is_empty()
+        && label
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
 }
 
 /// The opener and closer written around `content`, for a wrap.
@@ -513,7 +537,9 @@ fn render_around(object: &ObjectInput, content: &str) -> Result<(String, String)
             let m = kind.marker().to_string();
             Ok((m.clone(), m))
         }
-        ObjectInput::Timestamp(_) => Err(OperationError::InvalidText),
+        ObjectInput::Timestamp(_) | ObjectInput::FootnoteReference { .. } => {
+            Err(OperationError::InvalidText)
+        }
     }
 }
 
@@ -1215,6 +1241,39 @@ mod tests {
             day_name: None,
             end_day_name: None,
         })
+    }
+
+    #[test]
+    fn a_footnote_reference_is_written_in_a_sentence() {
+        let reference = |label: &str| ObjectInput::FootnoteReference {
+            label: label.to_string(),
+        };
+        assert_eq!(
+            insert("Booked for Friday. Then\n", 17, reference("1")).as_deref(),
+            Ok("Booked for Friday[fn:1]. Then\n")
+        );
+        assert_eq!(
+            insert("A word\n", 6, reference("a-note_2")).as_deref(),
+            Ok("A word[fn:a-note_2]\n")
+        );
+        // A label Org would not read.
+        for bad in ["", "two words", "a]b", "x:y"] {
+            assert_eq!(
+                insert("A word\n", 6, reference(bad)),
+                Err(OperationError::InvalidText),
+                "{bad}"
+            );
+        }
+        // Not in a block of code.
+        assert!(matches!(
+            insert("#+begin_src sh\nx\n#+end_src\n", 16, reference("1")),
+            Err(OperationError::NotAllowedHere { .. })
+        ));
+        // It holds no text, so it never wraps.
+        assert_eq!(
+            wrap("a b c\n", "b", reference("1")),
+            Err(OperationError::InvalidText)
+        );
     }
 
     #[test]

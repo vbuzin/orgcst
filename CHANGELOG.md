@@ -54,6 +54,12 @@ is what Org does with a value, not its syntax.
 
 ### Added
 
+- `ObjectInput::FootnoteReference { label }`: a footnote reference,
+  `[fn:LABEL]`, written through `InsertObject` where Org allows one; a
+  label Org would not read is `OperationError::InvalidText`.
+- `ElementInput::FootnoteDefinition { label, contents }`: a footnote
+  definition's lines, `[fn:LABEL] CONTENTS`, through `element_lines`,
+  read back as the definition holding what it was given.
 - `clock` and `ClockInput`: a clock line as Org writes it, `CLOCK: [ts]`
   while it runs and `CLOCK: [ts]--[ts] =>  H:MM` once closed, the hours in
   two columns as `org-clock-out` writes them. A shape and a duration that

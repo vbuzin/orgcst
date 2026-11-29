@@ -10,7 +10,8 @@ use std::borrow::Cow;
 
 use crate::ast::holds_code;
 use crate::ast::{
-    AstNode, Block, BlockPart, Drawer, Element, ElementView, HasParts, Keyword, escape_code,
+    AstNode, Block, BlockPart, Drawer, Element, ElementView, FootnoteDefinition, FootnotePart,
+    HasParts, Keyword, escape_code,
 };
 use crate::edit::{Edit, EditSet};
 use crate::parser::grammar::forms::block::block_kind;
@@ -66,6 +67,19 @@ pub enum ElementInput {
     },
     /// A horizontal rule, five dashes.
     HorizontalRule,
+    /// A footnote definition, `[fn:LABEL] CONTENTS`, at the start of its
+    /// line. The label is as [`ObjectInput::FootnoteReference`]'s;
+    /// `contents` is Org text, empty for none, and must read back as the
+    /// definition's own (no heading, no other definition, no two blank
+    /// lines in a row, which would end it).
+    ///
+    /// [`ObjectInput::FootnoteReference`]: crate::ObjectInput::FootnoteReference
+    FootnoteDefinition {
+        /// The label, without `fn:`.
+        label: String,
+        /// The definition's text.
+        contents: String,
+    },
 }
 
 /// A row of an [`ElementInput::Table`].
@@ -152,6 +166,13 @@ fn reads_as(doc: &Document, node: &SyntaxNode, input: &ElementInput) -> bool {
                     == rows.len()
         }
         ElementInput::HorizontalRule => node.kind() == OrgSyntaxKind::HORIZONTAL_RULE,
+        ElementInput::FootnoteDefinition { label, contents } => {
+            FootnoteDefinition::cast(node.clone()).is_some_and(|d| {
+                d.part_content_range(FootnotePart::Label)
+                    .is_some_and(|r| doc.slice(r) == label)
+                    && doc.slice(d.content_range()).trim_end() == contents.trim_end()
+            })
+        }
     }
 }
 
@@ -229,6 +250,16 @@ fn render(element: &ElementInput, indent: &str) -> Result<String, OperationError
         }
         ElementInput::Table { rows } => render_table(rows, indent),
         ElementInput::HorizontalRule => Ok(format!("{indent}-----\n")),
+        ElementInput::FootnoteDefinition { label, contents } => {
+            if !super::insert::is_footnote_label(label) || !indent.is_empty() {
+                return Err(OperationError::InvalidText);
+            }
+            Ok(if contents.is_empty() {
+                format!("[fn:{label}] \n")
+            } else {
+                format!("[fn:{label}] {}", ended(contents))
+            })
+        }
     }
 }
 
@@ -1294,6 +1325,37 @@ mod tests {
 
     fn lines(element: &ElementInput) -> Result<String, OperationError> {
         parse("").element_lines(element)
+    }
+
+    #[test]
+    fn a_footnote_definition_is_written_at_a_line_start() {
+        let definition = |label: &str, contents: &str| ElementInput::FootnoteDefinition {
+            label: label.to_string(),
+            contents: contents.to_string(),
+        };
+        assert_eq!(
+            lines(&definition("1", "Confirmed by phone.")).as_deref(),
+            Ok("[fn:1] Confirmed by phone.\n")
+        );
+        assert_eq!(lines(&definition("2", "")).as_deref(), Ok("[fn:2] \n"));
+        assert_eq!(
+            lines(&definition("n", "One *line*.\nAnd another.")).as_deref(),
+            Ok("[fn:n] One *line*.\nAnd another.\n")
+        );
+        // A label Org would not read, and text that would end it early.
+        for (label, contents) in [
+            ("", "x"),
+            ("a b", "x"),
+            ("1", "x\n* A heading"),
+            ("1", "x\n[fn:2] another"),
+            ("1", "x\n\n\ny"),
+        ] {
+            assert_eq!(
+                lines(&definition(label, contents)),
+                Err(OperationError::InvalidText),
+                "{label}: {contents:?}"
+            );
+        }
     }
 
     fn block(name: &str, parameters: &str, contents: &str) -> ElementInput {
