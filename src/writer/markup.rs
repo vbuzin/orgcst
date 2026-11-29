@@ -11,6 +11,18 @@ use crate::ast::MarkupKind;
 use crate::parser::grammar::drive::atoms::is_whitespace_syntax;
 use crate::parser::grammar::forms::markup::closer_in;
 
+/// The characters other than whitespace that may stand right before an
+/// emphasis, code or verbatim opener: Org's PRE
+/// (`org-element--parse-generic-emphasis`). Whitespace, the start of a line
+/// and the start of the object's region also may.
+pub const MARKUP_PRE: &str = crate::parser::grammar::forms::markup::MARKUP_PRE_PUNCT;
+
+/// The characters other than whitespace that may stand right after an
+/// emphasis, code or verbatim closer: Org's POST
+/// (`org-element--parse-generic-emphasis`). Whitespace, the end of a line
+/// and the end of the object's region also may.
+pub const MARKUP_POST: &str = crate::parser::grammar::forms::markup::MARKUP_POST_PUNCT;
+
 /// Why contents cannot be written as markup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -95,6 +107,34 @@ mod tests {
         MarkupKind::Code,
         MarkupKind::Verbatim,
     ];
+
+    #[test]
+    fn edge_classes_are_what_the_parser_reads() {
+        // Each PRE character opens bold before it; a letter does not.
+        for c in MARKUP_PRE.chars() {
+            let doc = crate::parse(&format!("a{c}*b*\n"));
+            assert_eq!(
+                crate::tests::nodes_of_kind(doc.root(), crate::OrgSyntaxKind::BOLD).len(),
+                1,
+                "{c:?} before an opener"
+            );
+        }
+        // Each POST character closes bold after it.
+        for c in MARKUP_POST.chars() {
+            let doc = crate::parse(&format!("*b*{c}a\n"));
+            assert_eq!(
+                crate::tests::nodes_of_kind(doc.root(), crate::OrgSyntaxKind::BOLD).len(),
+                1,
+                "{c:?} after a closer"
+            );
+        }
+        let doc = crate::parse("a*b*\n");
+        assert_eq!(
+            crate::tests::nodes_of_kind(doc.root(), crate::OrgSyntaxKind::BOLD).len(),
+            0,
+            "a letter before an opener"
+        );
+    }
 
     #[test]
     fn writes_contents_between_markers() {

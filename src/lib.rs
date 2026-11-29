@@ -132,9 +132,10 @@ pub use parser::{
 pub use rowan::{TextRange, TextSize};
 pub use syntax::{ObjectSet, OrgLanguage, OrgSyntaxKind, SyntaxElement, SyntaxNode, SyntaxToken};
 pub use writer::{
-    ArgumentProblem, MarkupProblem, TimestampProblem, TitleProblem, argument_words, arguments,
-    clock, file_property_value, is_valid_property_key, is_valid_tag_name, markup, set_argument,
-    tag_group, timestamp, title_is_writable, title_problem, variables,
+    ArgumentProblem, MARKUP_POST, MARKUP_PRE, MarkupProblem, TimestampProblem, TitleProblem,
+    argument_words, arguments, clock, file_property_value, is_valid_property_key,
+    is_valid_tag_name, markup, set_argument, tag_group, timestamp, title_is_writable,
+    title_problem, variables,
 };
 
 use std::sync::Arc;

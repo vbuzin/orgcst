@@ -54,6 +54,10 @@ is what Org does with a value, not its syntax.
 
 ### Added
 
+- `MARKUP_PRE` and `MARKUP_POST`: the characters other than whitespace
+  that may stand right before an emphasis opener and right after a closer
+  (Org's PRE and POST), the parser's own classes, for a caller that
+  decides where typed text lands at a run's edge.
 - `ObjectInput::FootnoteReference { label }`: a footnote reference,
   `[fn:LABEL]`, written through `InsertObject` where Org allows one; a
   label Org would not read is `OperationError::InvalidText`.

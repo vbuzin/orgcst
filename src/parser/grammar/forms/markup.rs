@@ -45,11 +45,11 @@ use crate::syntax::OrgSyntaxKind;
 
 /// Org PRE characters other than whitespace (`org-element--parse-generic-emphasis`).
 /// Line start and region start are separate context checks.
-const MARKUP_PRE_PUNCT: &str = "-('\"{";
+pub(crate) const MARKUP_PRE_PUNCT: &str = "-('\"{";
 
 /// Org POST characters other than whitespace (`org-element--parse-generic-emphasis`).
 /// Line end and region end are the `None` arm of [`post_ok`].
-const MARKUP_POST_PUNCT: &str = "-.,;:!?'\")}\\[";
+pub(crate) const MARKUP_POST_PUNCT: &str = "-.,;:!?'\")}\\[";
 
 /// Whether `c` may precede a markup opener (other than at a line or region
 /// start).

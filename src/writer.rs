@@ -22,7 +22,7 @@ pub use argument::{ArgumentProblem, argument_words, arguments, set_argument, var
 pub use clock::clock;
 pub use escape::is_valid_tag_name;
 pub use heading::{TitleProblem, tag_group, title_is_writable, title_problem};
-pub use markup::{MarkupProblem, markup};
+pub use markup::{MARKUP_POST, MARKUP_PRE, MarkupProblem, markup};
 pub use property::{file_property_value, is_valid_property_key};
 pub use timestamp::timestamp;
 
