@@ -140,7 +140,7 @@ impl Document {
 
 /// Whether `node` is the element `input` describes, holding what it was
 /// given.
-fn reads_as(doc: &Document, node: &SyntaxNode, input: &ElementInput) -> bool {
+pub(super) fn reads_as(doc: &Document, node: &SyntaxNode, input: &ElementInput) -> bool {
     match input {
         ElementInput::Block { name, contents, .. } => {
             let kind = block_kind(name, false);
@@ -222,7 +222,7 @@ fn ended(s: &str) -> Cow<'_, str> {
 }
 
 /// The text of `element`, each marker line indented by `indent`.
-fn render(element: &ElementInput, indent: &str) -> Result<String, OperationError> {
+pub(super) fn render(element: &ElementInput, indent: &str) -> Result<String, OperationError> {
     match element {
         ElementInput::Block {
             name,
@@ -1267,7 +1267,7 @@ fn is_opaque(kind: OrgSyntaxKind) -> bool {
 
 /// Whether an element of `kind` holds its body as text, never as Org's
 /// elements: an opaque block or a LaTeX environment.
-fn holds_literal(kind: OrgSyntaxKind) -> bool {
+pub(super) fn holds_literal(kind: OrgSyntaxKind) -> bool {
     is_opaque(kind) || kind == OrgSyntaxKind::LATEX_ENVIRONMENT
 }
 
@@ -1346,7 +1346,10 @@ fn block_name_ranges(doc: &Document, node: &SyntaxNode) -> (TextRange, TextRange
 /// The first and last element of the sibling run `range` holds exactly, from
 /// the first one's affiliated keywords, or its own start after them, to the
 /// last one's end.
-fn element_run(doc: &Document, range: TextRange) -> Result<(Element, Element), OperationError> {
+pub(super) fn element_run(
+    doc: &Document,
+    range: TextRange,
+) -> Result<(Element, Element), OperationError> {
     if range.is_empty() || range.end() > TextSize::of(doc.source()) {
         return Err(OperationError::InvalidOffset);
     }
@@ -1439,7 +1442,7 @@ pub(super) fn compile_close_element(
 }
 
 /// Where an element's text ends, before the blank lines it owns.
-fn content_end(doc: &Document, element: &Element) -> TextSize {
+pub(super) fn content_end(doc: &Document, element: &Element) -> TextSize {
     let r = element.full_range();
     let text = doc.slice(r);
     let trimmed = text.trim_end_matches(['\n', '\r', ' ', '\t']);

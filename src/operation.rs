@@ -8,6 +8,7 @@
 //! insert points of the construct the operation targets, which its edits may
 //! not leave.
 
+mod arrange;
 mod element;
 mod field;
 mod headline;
@@ -22,6 +23,7 @@ mod text;
 #[cfg(test)]
 mod envelope;
 
+pub use arrange::{ElementDest, Insertion};
 pub use element::{ElementInput, TableRowInput};
 pub use insert::ObjectInput;
 pub use locate::{NodeRef, SubtreeDest, apply_locating, payload_start};
@@ -569,6 +571,81 @@ pub enum Operation {
         /// The block or LaTeX environment it becomes, its contents empty.
         element: ElementInput,
     },
+    /// Write `element` on the blank line that starts at `at`, which it
+    /// replaces, at that line's indentation. A blank line is written before
+    /// or after it only where the element would otherwise not read back as
+    /// itself or would join what is beside it. [`Document::insertion`] says
+    /// beforehand which container the element joins, or which it ends. The
+    /// new element starts at `at`, or one line below when a blank line was
+    /// written before it.
+    ///
+    /// [`OperationError::InvalidOffset`] when `at` does not start a blank
+    /// line; [`OperationError::NotAllowedHere`] where elements cannot be
+    /// written (inside a src, example, export or comment block, a LaTeX
+    /// environment, a property drawer, a table or fixed-width lines) or the
+    /// element would not read back as itself with every other element as it
+    /// was; [`OperationError::InvalidText`] as [`Document::element_lines`].
+    InsertElement {
+        /// The start of the blank line.
+        at: TextSize,
+        /// What is written.
+        element: ElementInput,
+    },
+    /// Remove a run of sibling elements and the blank lines the last one
+    /// owns; the blank lines stay when removing them would join what is
+    /// left before and after the run. `range` runs from the first element's
+    /// start (its affiliated keywords included) to the last one's end, as
+    /// for [`Self::WrapInElement`].
+    ///
+    /// [`OperationError::InvalidOffset`] when `range` is not a run of whole
+    /// sibling elements; [`OperationError::NotAllowedHere`] when what is left
+    /// would still join.
+    DeleteElement {
+        /// The run of elements.
+        range: TextRange,
+    },
+    /// Move a run of sibling elements, their affiliated keywords with them,
+    /// to `to`, as `org-drag-element-backward` and `-forward` move an
+    /// element past its neighbour: the blank lines between the run and the
+    /// element it passes stay between them. Anywhere else, the run takes the
+    /// blank lines it owns, or the fewest that keep it apart. Find the moved
+    /// run where the destination's offset maps to.
+    ///
+    /// [`OperationError::InvalidOffset`] when `range` is not a run of whole
+    /// sibling elements; [`OperationError::WouldContainSelf`] for a
+    /// destination inside the run; [`OperationError::NotAllowedHere`] when the
+    /// run would not read back as the same elements in that container with
+    /// every other element as it was (a list one blank line before another,
+    /// a paragraph after a footnote definition or a `#+NAME:` line).
+    MoveElement {
+        /// The run of elements.
+        range: TextRange,
+        /// Where it goes.
+        to: ElementDest,
+    },
+    /// Copy a run of sibling elements to `to`, as [`Self::MoveElement`]
+    /// writes it, the original kept.
+    CloneElement {
+        /// The run of elements.
+        range: TextRange,
+        /// Where the copy goes.
+        to: ElementDest,
+    },
+    /// Make a paragraph in a section a headline of `level`: its first line
+    /// is the title, and the rest of it, with every element after it in the
+    /// section, is the new headline's section, as Org reads what follows a
+    /// headline.
+    ///
+    /// [`OperationError::WrongKind`] when `target` is not a paragraph;
+    /// [`OperationError::NotAllowedHere`] for a paragraph that is not
+    /// directly in a section, or has affiliated keywords; the errors of
+    /// [`Self::InsertHeading`] for the level and the title.
+    ConvertToHeading {
+        /// The paragraph.
+        target: NodeRef,
+        /// The headline's level.
+        level: usize,
+    },
 
     /// Replace `range`, inside a src, example or export block's body, with
     /// `replacement` as code: every line the edit leaves whose first
@@ -1014,6 +1091,15 @@ pub fn compile(doc: &Document, op: &Operation) -> Result<EditSet, OperationError
         }
         Operation::ConvertElement { target, element } => {
             element::compile_convert_element(doc, *target, element)
+        }
+        Operation::InsertElement { at, element } => {
+            arrange::compile_insert_element(doc, *at, element)
+        }
+        Operation::DeleteElement { range } => arrange::compile_delete_element(doc, *range),
+        Operation::MoveElement { range, to } => arrange::compile_move_element(doc, *range, *to),
+        Operation::CloneElement { range, to } => arrange::compile_clone_element(doc, *range, *to),
+        Operation::ConvertToHeading { target, level } => {
+            arrange::compile_convert_to_heading(doc, *target, *level)
         }
         Operation::ReplaceText { range, replacement } => {
             text::compile_replace_text(doc, *range, replacement)
@@ -1483,6 +1569,35 @@ pub(crate) fn assert_envelope(doc: &Document, op: &Operation, set: &EditSet) {
         }
         Operation::CloseElement { at } => {
             assert_edits_within(set, TextRange::new(*at, TextSize::of(doc.source())));
+        }
+        Operation::InsertElement { at, .. } => {
+            let src = doc.source();
+            let end = src[usize::from(*at)..]
+                .find('\n')
+                .map_or(src.len(), |i| usize::from(*at) + i + 1);
+            assert_edits_within(set, TextRange::new(*at, TextSize::from(end as u32)));
+        }
+        Operation::DeleteElement { range } => assert_edits_within(set, *range),
+        Operation::MoveElement { range, .. } | Operation::CloneElement { range, .. } => {
+            // Inserts anywhere the destination names; removals only around
+            // the run, in the container that holds it.
+            let holder = doc
+                .root()
+                .descendants()
+                .filter(|n| n.text_range().contains_range(*range))
+                .last()
+                .map_or(doc.root().text_range(), |n| n.text_range());
+            for e in set.edits() {
+                assert!(
+                    e.range.is_empty() || holder.contains_range(e.range),
+                    "edit {:?} removes outside the run's container",
+                    e.range
+                );
+            }
+        }
+        Operation::ConvertToHeading { target, .. } => {
+            let node = target.resolve(doc).expect("live paragraph");
+            assert_edits_within(set, node.text_range());
         }
         Operation::ExtendElement { target } => {
             let node = target.resolve(doc).expect("live element");

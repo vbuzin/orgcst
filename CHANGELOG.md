@@ -61,6 +61,27 @@ is what Org does with a value, not its syntax.
 
 ### Added
 
+- `Operation::InsertElement { at, element }`: an element written on a
+  blank line, which it replaces, at that line's indentation, a blank line
+  added before or after it only where it would otherwise not read back as
+  itself or would join what is beside it. `Document::insertion` answers the
+  same trial beforehand: `Insertion::Inside` the container that holds the
+  line, or `Insertion::Ends` the containers it would end (a rule at the
+  start of a line in a list item ends the item and its list).
+- `Operation::DeleteElement { range }`: a run of sibling elements removed
+  with the blank lines the last one owns, which stay when removing them
+  would join what is left.
+- `Operation::MoveElement { range, to }` and `Operation::CloneElement`: a
+  run of sibling elements, affiliated keywords included, written at an
+  `ElementDest` (before or after an element, last in an outline's section
+  or a container, last in the zeroth section). Past a neighbour the blank
+  lines between them stay where they are, as `org-drag-element-backward`
+  and `-forward` leave them; anywhere else the run takes its own, or the
+  fewest that keep it apart. Refused when it would not read back as the
+  same elements in that container, every other element as it was.
+- `Operation::ConvertToHeading { target, level }`: a paragraph in a
+  section made a headline, its first line the title, the rest and every
+  element after it in the section the new headline's section.
 - `Operation::ConvertElement { target, element }`: a block or a LaTeX
   environment turned into another block or LaTeX environment, what it
   holds kept (code unescaped coming out of a src, example or export block
