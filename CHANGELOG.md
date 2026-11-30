@@ -54,6 +54,8 @@ is what Org does with a value, not its syntax.
 
 ### Added
 
+- `UnwrapElement` takes a LaTeX environment too: its begin and end lines
+  go and its body stays, as written.
 - `ElementInput::LatexEnvironment { name, contents }`: a LaTeX
   environment, `\begin{NAME}` ... `\end{NAME}`, its body written as it is,
   blank lines included, through `element_lines`.

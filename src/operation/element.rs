@@ -587,7 +587,12 @@ pub(super) fn compile_unwrap_element(
     doc: &Document,
     target: NodeRef,
 ) -> Result<EditSet, OperationError> {
-    let node = resolve_named(doc, target)?;
+    let node = target.resolve(doc).ok_or(OperationError::StaleTarget)?;
+    let node = if node.kind() == OrgSyntaxKind::LATEX_ENVIRONMENT {
+        node
+    } else {
+        resolve_named(doc, target)?
+    };
     let (open, _, close) = element_lines(doc, &node);
     let edits = match Block::cast(node.clone()) {
         Some(block) if holds_code(block.syntax().kind()) => vec![Edit {
@@ -1141,12 +1146,18 @@ fn resolve_named(doc: &Document, target: NodeRef) -> Result<SyntaxNode, Operatio
     Ok(node)
 }
 
-/// A block's or drawer's begin line, body and end line, each line with its
-/// line break; blank lines after the end line are not part of it.
+/// A block's, a drawer's or a LaTeX environment's begin line, body and end
+/// line, each line with its line break; blank lines after the end line are
+/// not part of it.
 fn element_lines(doc: &Document, node: &SyntaxNode) -> (TextRange, TextRange, TextRange) {
     let whole = node.text_range();
     let (body, end_marker) = if let Some(drawer) = Drawer::cast(node.clone()) {
         let body = drawer.body_range();
+        (body, body.end())
+    } else if let Some(env) = LatexEnvironment::cast(node.clone()) {
+        let body = env
+            .part_range(LatexEnvironmentPart::Body)
+            .expect("grammar: a LaTeX environment always has a body");
         (body, body.end())
     } else {
         let block = Block::cast(node.clone()).expect("grammar: named kinds are blocks");
@@ -1352,6 +1363,28 @@ mod tests {
 
     fn lines(element: &ElementInput) -> Result<String, OperationError> {
         parse("").element_lines(element)
+    }
+
+    #[test]
+    fn unwrapping_a_latex_environment_keeps_its_body() {
+        let unwrap = |src: &str| {
+            let doc = parse(src);
+            let at =
+                TextSize::try_from(src.find("\\begin").expect("an environment")).expect("small");
+            let op = Operation::UnwrapElement {
+                target: NodeRef::at(at, OrgSyntaxKind::LATEX_ENVIRONMENT),
+            };
+            crate::compile(&doc, &op).map(|set| doc.apply(&set).source().to_owned())
+        };
+        assert_eq!(
+            unwrap("A\n\n\\begin{equation*}\nx = 1\n\\end{equation*}\n\nB\n").as_deref(),
+            Ok("A\n\nx = 1\n\nB\n")
+        );
+        // An empty one leaves nothing.
+        assert_eq!(
+            unwrap("A\n\n\\begin{equation*}\n\n\\end{equation*}\n").as_deref(),
+            Ok("A\n\n\n")
+        );
     }
 
     #[test]

@@ -517,12 +517,13 @@ pub enum Operation {
         /// The start of the begin line.
         at: TextSize,
     },
-    /// Remove a block's or a drawer's begin and end lines and keep its
-    /// contents where it was: code with its escaping undone, Org text as
-    /// written. Affiliated keywords before it stay, and so does the blank
-    /// line after it. A dynamic block is [`OperationError::WrongKind`].
+    /// Remove a block's, a drawer's or a LaTeX environment's begin and end
+    /// lines and keep its contents where it was: code with its escaping
+    /// undone, Org text and LaTeX as written. Affiliated keywords before it
+    /// stay, and so does the blank line after it. A dynamic block is
+    /// [`OperationError::WrongKind`].
     UnwrapElement {
-        /// The block or drawer.
+        /// The block, drawer or LaTeX environment.
         target: NodeRef,
     },
     /// Rename a block (both its begin and its end line) or a drawer. A block
