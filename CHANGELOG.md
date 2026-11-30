@@ -54,6 +54,9 @@ is what Org does with a value, not its syntax.
 
 ### Added
 
+- `ElementInput::LatexEnvironment { name, contents }`: a LaTeX
+  environment, `\begin{NAME}` ... `\end{NAME}`, its body written as it is,
+  blank lines included, through `element_lines`.
 - `builtin_entities`: Org's own entity table (`org-entities`), sorted by
   name, for a caller that lists or shows every entity.
 - `ObjectInput::LatexFragment { shape, body }`: a LaTeX fragment written in

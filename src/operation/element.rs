@@ -11,7 +11,7 @@ use std::borrow::Cow;
 use crate::ast::holds_code;
 use crate::ast::{
     AstNode, Block, BlockPart, Drawer, Element, ElementView, FootnoteDefinition, FootnotePart,
-    HasParts, Keyword, escape_code,
+    HasParts, Keyword, LatexEnvironment, LatexEnvironmentPart, escape_code,
 };
 use crate::edit::{Edit, EditSet};
 use crate::parser::grammar::forms::block::block_kind;
@@ -78,6 +78,16 @@ pub enum ElementInput {
         /// The label, without `fn:`.
         label: String,
         /// The definition's text.
+        contents: String,
+    },
+    /// A LaTeX environment, `\begin{NAME}` ... `\end{NAME}`, its body LaTeX
+    /// written as it is: blank lines and all, as Org reads the body whole.
+    /// `name` is LaTeX's (`equation*`, `align*`): letters, digits and `*`.
+    /// A body holding its own end line does not read back and is refused.
+    LatexEnvironment {
+        /// The environment's name.
+        name: String,
+        /// The body.
         contents: String,
     },
 }
@@ -166,6 +176,14 @@ fn reads_as(doc: &Document, node: &SyntaxNode, input: &ElementInput) -> bool {
                     == rows.len()
         }
         ElementInput::HorizontalRule => node.kind() == OrgSyntaxKind::HORIZONTAL_RULE,
+        ElementInput::LatexEnvironment { name, contents } => LatexEnvironment::cast(node.clone())
+            .is_some_and(|env| {
+                env.part_range(LatexEnvironmentPart::Name)
+                    .is_some_and(|r| doc.slice(r) == name)
+                    && env
+                        .part_range(LatexEnvironmentPart::Body)
+                        .is_some_and(|r| doc.slice(r) == ended(contents))
+            }),
         ElementInput::FootnoteDefinition { label, contents } => {
             FootnoteDefinition::cast(node.clone()).is_some_and(|d| {
                 d.part_content_range(FootnotePart::Label)
@@ -250,6 +268,15 @@ fn render(element: &ElementInput, indent: &str) -> Result<String, OperationError
         }
         ElementInput::Table { rows } => render_table(rows, indent),
         ElementInput::HorizontalRule => Ok(format!("{indent}-----\n")),
+        ElementInput::LatexEnvironment { name, contents } => {
+            if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '*') {
+                return Err(OperationError::InvalidText);
+            }
+            Ok(format!(
+                "{indent}\\begin{{{name}}}\n{}{indent}\\end{{{name}}}\n",
+                ended(contents)
+            ))
+        }
         ElementInput::FootnoteDefinition { label, contents } => {
             if !super::insert::is_footnote_label(label) || !indent.is_empty() {
                 return Err(OperationError::InvalidText);
@@ -1325,6 +1352,40 @@ mod tests {
 
     fn lines(element: &ElementInput) -> Result<String, OperationError> {
         parse("").element_lines(element)
+    }
+
+    #[test]
+    fn a_latex_environment_is_written_with_its_body_as_it_is() {
+        let env = |name: &str, contents: &str| ElementInput::LatexEnvironment {
+            name: name.to_string(),
+            contents: contents.to_string(),
+        };
+        assert_eq!(
+            lines(&env("equation*", "\n")).as_deref(),
+            Ok("\\begin{equation*}\n\n\\end{equation*}\n")
+        );
+        assert_eq!(
+            lines(&env("equation*", "")).as_deref(),
+            Ok("\\begin{equation*}\n\\end{equation*}\n")
+        );
+        // Blank lines and anything else are its body.
+        assert_eq!(
+            lines(&env("align*", "a &= b \\\\\n\n c &= d")).as_deref(),
+            Ok("\\begin{align*}\na &= b \\\\\n\n c &= d\n\\end{align*}\n")
+        );
+        // A name LaTeX would not read, a body that ends it early, a heading.
+        for (name, contents) in [
+            ("", "x"),
+            ("my env", "x"),
+            ("eq", "a\n\\end{eq}\nb"),
+            ("eq", "a\n* b"),
+        ] {
+            assert_eq!(
+                lines(&env(name, contents)),
+                Err(OperationError::InvalidText),
+                "{name} {contents:?}"
+            );
+        }
     }
 
     #[test]
