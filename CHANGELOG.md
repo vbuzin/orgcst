@@ -54,6 +54,16 @@ is what Org does with a value, not its syntax.
 
 ### Added
 
+- `ObjectInput::LatexFragment { shape, body }`: a LaTeX fragment written in
+  any of its shapes (`\(body\)`, `\[body\]`, `$body$`, `$$body$$`, or a
+  command as its body) through `InsertObject`, and around a range through
+  `WrapInObject`, the wrapped text its literal body (a command never
+  wraps); `UnwrapObject` on a fragment keeps its body. Each is checked by
+  the trial parse, so a body that would not read back is refused.
+- `LatexFragmentPart` and `HasParts` for `LatexFragment`: its opening
+  delimiter, its body and its closing delimiter; a command is all body.
+- `LatexEnvironment::latex_range`: the environment as LaTeX reads it,
+  from its `\begin` to the end of its `\end{NAME}`.
 - `MARKUP_PRE` and `MARKUP_POST`: the characters other than whitespace
   that may stand right before an emphasis opener and right after a closer
   (Org's PRE and POST), the parser's own classes, for a caller that

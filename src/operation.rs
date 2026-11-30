@@ -437,8 +437,9 @@ pub enum Operation {
     },
     /// Make the text in `range` the contents of a new object: a link's
     /// description, a radio target's or a target's text, the contents of
-    /// markup. The text itself is not touched. Code and verbatim make it
-    /// their value, so objects in it become text.
+    /// markup, a LaTeX fragment's body. The text itself is not touched.
+    /// Code, verbatim and a LaTeX fragment make it their value, so objects in
+    /// it become text.
     ///
     /// [`OperationError::CrossesObject`] when the range cuts through another
     /// object; [`OperationError::NotAllowedHere`] when the scope does not
@@ -453,9 +454,11 @@ pub enum Operation {
         /// The object; its own text argument is empty or `None`.
         object: ObjectInput,
     },
-    /// Remove a link, a radio target, a target or markup and keep its words:
-    /// a link's description, else its path; a target's text; the contents
-    /// of markup, which read as whatever they are without the markers.
+    /// Remove a link, a radio target, a target, markup or a LaTeX fragment
+    /// and keep its words: a link's description, else its path; a target's
+    /// text; the contents of markup, which read as whatever they are without
+    /// the markers; a fragment's body, which reads as text (a command is its
+    /// body, so nothing changes).
     ///
     /// [`OperationError::InvalidLink`] for a plain link, or a link whose
     /// path would read back as a link anyway (a URL).

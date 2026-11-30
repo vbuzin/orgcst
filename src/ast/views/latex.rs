@@ -4,11 +4,12 @@
 //! An environment's body is opaque text; it is never parsed into elements.
 
 use crate::ast::layout::{
-    LatexFragmentForm, latex_env_body_range, latex_env_name_range, latex_fragment_form,
-    with_node_text,
+    LatexFragmentForm, latex_env_body_range, latex_env_latex_range, latex_env_name_range,
+    latex_fragment_form, with_node_text,
 };
 use crate::ast::{AstNode, HasParts, PartSpan, PresentPart};
 use crate::syntax::OrgSyntaxKind;
+use crate::{TextRange, TextSize};
 
 crate::ast_node!(
     /// A LaTeX environment element: `\begin{name}` ... `\end{name}`.
@@ -48,17 +49,68 @@ impl LatexFragment {
     /// `LATEX_FRAGMENT` for those openers.
     #[must_use]
     pub fn shape(&self) -> LatexFragmentShape {
+        match self.form() {
+            LatexFragmentForm::Parens => LatexFragmentShape::InlineParen,
+            LatexFragmentForm::Brackets => LatexFragmentShape::DisplayBracket,
+            LatexFragmentForm::DisplayDollar => LatexFragmentShape::DisplayDollar,
+            LatexFragmentForm::InlineDollar => LatexFragmentShape::InlineDollar,
+            LatexFragmentForm::Command => LatexFragmentShape::Command,
+        }
+    }
+
+    fn form(&self) -> LatexFragmentForm {
         with_node_text(self.syntax(), |t| {
-            match latex_fragment_form(t).expect(
+            latex_fragment_form(t).expect(
                 "grammar: LATEX_FRAGMENT starts with \\(, \\[, $$, $, or \\NAME (forms/latex.rs)",
-            ) {
-                LatexFragmentForm::Parens => LatexFragmentShape::InlineParen,
-                LatexFragmentForm::Brackets => LatexFragmentShape::DisplayBracket,
-                LatexFragmentForm::DisplayDollar => LatexFragmentShape::DisplayDollar,
-                LatexFragmentForm::InlineDollar => LatexFragmentShape::InlineDollar,
-                LatexFragmentForm::Command => LatexFragmentShape::Command,
-            }
+            )
         })
+    }
+}
+
+/// Parts of a LaTeX fragment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LatexFragmentPart {
+    /// The opening delimiter: `\(`, `\[`, `$$` or `$`. A command has none.
+    Open,
+    /// What LaTeX reads: the text between the delimiters, or a command's
+    /// whole text.
+    Body,
+    /// The closing delimiter: `\)`, `\]`, `$$` or `$`. A command has none.
+    Close,
+}
+
+impl HasParts for LatexFragment {
+    type Part = LatexFragmentPart;
+    const PARTS: &'static [LatexFragmentPart] = &[
+        LatexFragmentPart::Open,
+        LatexFragmentPart::Body,
+        LatexFragmentPart::Close,
+    ];
+
+    fn part_span(&self, part: LatexFragmentPart) -> PartSpan {
+        let whole = self.syntax().text_range();
+        let (open, close) = self.form().delimiters();
+        if open == 0 && part != LatexFragmentPart::Body {
+            return PartSpan::NotApplicable;
+        }
+        let body_start = whole.start() + TextSize::from(open);
+        let body_end = whole.end() - TextSize::from(close);
+        let range = match part {
+            LatexFragmentPart::Open => TextRange::new(whole.start(), body_start),
+            LatexFragmentPart::Body => TextRange::new(body_start, body_end),
+            LatexFragmentPart::Close => TextRange::new(body_end, whole.end()),
+        };
+        PartSpan::Present(PresentPart::identical(range))
+    }
+}
+
+impl LatexEnvironment {
+    /// The environment as LaTeX reads it: from its `\begin` to the end of
+    /// its `\end{NAME}`, without the indentation before it, what follows
+    /// the closer on its line, or the blank lines after it.
+    #[must_use]
+    pub fn latex_range(&self) -> TextRange {
+        latex_env_latex_range(self.syntax())
     }
 }
 
@@ -99,7 +151,6 @@ mod tests {
     #[test]
     fn fragment_shape_five_forms() {
         use crate::parse;
-        use crate::tests::nodes_of_kind;
         let cases = [
             ("\\(x\\)\n", LatexFragmentShape::InlineParen),
             ("\\[x\\]\n", LatexFragmentShape::DisplayBracket),
@@ -208,6 +259,52 @@ mod tests {
                 let env = LatexEnvironment::cast(node).expect("cast");
                 crate::ast::check_part_contract(&env);
             }
+        }
+    }
+
+    #[test]
+    fn fragment_parts_are_its_delimiters_and_body() {
+        for (src, open, body, close) in [
+            ("\\(x^2\\)\n", Some("\\("), "x^2", Some("\\)")),
+            ("\\[ a \\]\n", Some("\\["), " a ", Some("\\]")),
+            ("$$a$$\n", Some("$$"), "a", Some("$$")),
+            ("$a$\n", Some("$"), "a", Some("$")),
+            ("\\frac{a}{b}\n", None, "\\frac{a}{b}", None),
+            ("\\(\\)\n", Some("\\("), "", Some("\\)")),
+        ] {
+            let doc = parse(src);
+            let f = nodes_of_kind(doc.root(), OrgSyntaxKind::LATEX_FRAGMENT)
+                .into_iter()
+                .next()
+                .and_then(LatexFragment::cast)
+                .expect("a fragment");
+            let at = |part| f.part_range(part).map(|r| &src[r]);
+            assert_eq!(at(LatexFragmentPart::Open), open, "{src}");
+            assert_eq!(at(LatexFragmentPart::Body), Some(body), "{src}");
+            assert_eq!(at(LatexFragmentPart::Close), close, "{src}");
+        }
+    }
+
+    #[test]
+    fn environment_latex_range_is_begin_to_end() {
+        for (src, latex) in [
+            (
+                "\\begin{align*}\na &= b\n\\end{align*}\n\nNext\n",
+                "\\begin{align*}\na &= b\n\\end{align*}",
+            ),
+            (
+                "  \\begin{eq}\nx\n  \\end{eq}  \n",
+                "\\begin{eq}\nx\n  \\end{eq}",
+            ),
+            ("\\begin{eq}\n\\end{eq}", "\\begin{eq}\n\\end{eq}"),
+        ] {
+            let doc = parse(src);
+            let env = nodes_of_kind(doc.root(), OrgSyntaxKind::LATEX_ENVIRONMENT)
+                .into_iter()
+                .next()
+                .and_then(LatexEnvironment::cast)
+                .expect("an environment");
+            assert_eq!(&src[env.latex_range()], latex, "{src:?}");
         }
     }
 }

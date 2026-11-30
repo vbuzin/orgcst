@@ -47,20 +47,42 @@ pub(crate) fn latex_env_body_range(node: &SyntaxNode) -> TextRange {
 }
 
 fn latex_env_closer_line_start(node: &SyntaxNode) -> TextSize {
+    latex_env_closer(node).0
+}
+
+/// The closer line's start and the end of its `\end{NAME}` run.
+fn latex_env_closer(node: &SyntaxNode) -> (TextSize, TextSize) {
     let mut cur = node.last_child_or_token();
     while let Some(e) = cur {
         if e.kind() == OrgSyntaxKind::BACKSLASH
-            && let Some(line_start) = latex_end_line_start_from_backslash(&e)
+            && let Some(found) = latex_end_line_from_backslash(&e)
         {
-            return line_start;
+            return found;
         }
         cur = e.prev_sibling_or_token();
     }
     panic!("grammar: LATEX_ENVIRONMENT has an end line (forms/latex.rs::resolve)");
 }
 
-/// Line start of a line-final `\end{NAME}[ \t]*` run beginning at `bs`.
-fn latex_end_line_start_from_backslash(bs: &SyntaxElement) -> Option<TextSize> {
+/// From the `\begin` on the first line to the end of the `\end{NAME}` run
+/// on the closer line: the environment as LaTeX reads it, without the
+/// indentation before it, what follows the closer on its line, or the blank
+/// lines after it.
+///
+/// # Panics
+///
+/// Panics if no closer exists (`forms/latex.rs::resolve`).
+#[must_use]
+pub(crate) fn latex_env_latex_range(node: &SyntaxNode) -> TextRange {
+    let start = first_line(node)
+        .find(|e| !matches!(e.kind(), OrgSyntaxKind::WHITESPACE | OrgSyntaxKind::INDENT))
+        .map_or_else(|| node.text_range().start(), |e| e.text_range().start());
+    TextRange::new(start, latex_env_closer(node).1)
+}
+
+/// Line start of a line-final `\end{NAME}[ \t]*` run beginning at `bs`, and
+/// the end of its closing brace.
+fn latex_end_line_from_backslash(bs: &SyntaxElement) -> Option<(TextSize, TextSize)> {
     let word = bs.next_sibling_or_token()?;
     if !token_text_eq_caseless(&word, "end") {
         return None;
@@ -79,6 +101,7 @@ fn latex_end_line_start_from_backslash(bs: &SyntaxElement) -> Option<TextSize> {
         }
         n = n.next_sibling_or_token()?;
     }
+    let brace_end = n.text_range().end();
     let mut rest = n.next_sibling_or_token();
     while let Some(e) = rest {
         match e.kind() {
@@ -87,7 +110,7 @@ fn latex_end_line_start_from_backslash(bs: &SyntaxElement) -> Option<TextSize> {
             _ => return None,
         }
     }
-    Some(super::line_start_of(bs))
+    Some((super::line_start_of(bs), brace_end))
 }
 
 /// Five latex-fragment forms as a prefix test over already-extracted node text.
@@ -98,6 +121,18 @@ pub(crate) enum LatexFragmentForm {
     DisplayDollar,
     InlineDollar,
     Command,
+}
+
+impl LatexFragmentForm {
+    /// The lengths of the opening and closing delimiters, in bytes; a
+    /// command has none.
+    pub(crate) const fn delimiters(self) -> (u32, u32) {
+        match self {
+            Self::Parens | Self::Brackets | Self::DisplayDollar => (2, 2),
+            Self::InlineDollar => (1, 1),
+            Self::Command => (0, 0),
+        }
+    }
 }
 
 #[must_use]

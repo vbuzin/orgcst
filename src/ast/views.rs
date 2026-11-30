@@ -63,7 +63,9 @@ pub use keyword::{
     AffiliatedKeywords, BabelCall, BabelCallPart, Keyword, KeywordDual, KeywordPart, KeywordRole,
     KeywordValue, ValueWord,
 };
-pub use latex::{LatexEnvironment, LatexEnvironmentPart, LatexFragment, LatexFragmentShape};
+pub use latex::{
+    LatexEnvironment, LatexEnvironmentPart, LatexFragment, LatexFragmentPart, LatexFragmentShape,
+};
 pub use line_break::LineBreak;
 pub use link::{
     ClassifiedLink, Link, LinkDescription, LinkPart, LinkSearch, LinkShape, LinkTarget,

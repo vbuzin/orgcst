@@ -9,8 +9,9 @@
 use super::empty_edit_set;
 use super::map_synthesis;
 use crate::ast::{
-    AstNode, Block, HasParts, LatexEnvironment, LatexEnvironmentPart, Link, LinkShape, Markup,
-    MarkupKind, MarkupPart, PartSpan, RadioTarget, Target,
+    AstNode, Block, HasParts, LatexEnvironment, LatexEnvironmentPart, LatexFragment,
+    LatexFragmentPart, LatexFragmentShape, Link, LinkShape, Markup, MarkupKind, MarkupPart,
+    PartSpan, RadioTarget, Target,
 };
 use crate::edit::{Edit, EditSet};
 use crate::parser::grammar::forms::markup::{is_markup_pre, post_ok};
@@ -73,6 +74,17 @@ pub enum ObjectInput {
         /// The label, without `fn:`.
         label: String,
     },
+    /// A LaTeX fragment: `\(body\)`, `\[body\]`, `$body$`, `$$body$$`, or
+    /// a command written as `body` alone. The body is LaTeX, written as it
+    /// is: Org never escapes it. When wrapping, the wrapped text is the body
+    /// and `body` must be empty; what it held stops being objects, as code's
+    /// value does. A command never wraps.
+    LatexFragment {
+        /// How the fragment is written.
+        shape: LatexFragmentShape,
+        /// What LaTeX reads.
+        body: String,
+    },
 }
 
 impl ObjectInput {
@@ -86,6 +98,7 @@ impl ObjectInput {
             Self::Markup { kind, .. } => kind.syntax_kind(),
             Self::Timestamp(_) => OrgSyntaxKind::TIMESTAMP,
             Self::FootnoteReference { .. } => OrgSyntaxKind::FOOTNOTE_REFERENCE,
+            Self::LatexFragment { .. } => OrgSyntaxKind::LATEX_FRAGMENT,
         }
     }
 
@@ -102,6 +115,7 @@ impl ObjectInput {
             Self::Markup { kind, .. } => (kind.syntax_kind(), None),
             Self::Timestamp(_) => (OrgSyntaxKind::TIMESTAMP, None),
             Self::FootnoteReference { .. } => (OrgSyntaxKind::FOOTNOTE_REFERENCE, None),
+            Self::LatexFragment { .. } => (OrgSyntaxKind::LATEX_FRAGMENT, None),
         }
     }
 }
@@ -116,12 +130,14 @@ const UNWRAP_KINDS: &[OrgSyntaxKind] = &[
     OrgSyntaxKind::STRIKE_THROUGH,
     OrgSyntaxKind::CODE,
     OrgSyntaxKind::VERBATIM,
+    OrgSyntaxKind::LATEX_FRAGMENT,
 ];
 
-/// Whether `object` writes code or verbatim, whose contents are a literal
-/// value: what they wrap stops being objects.
+/// Whether `object` writes code, verbatim or a LaTeX fragment, whose
+/// contents are a literal value: what they wrap stops being objects.
 fn is_opaque(object: &ObjectInput) -> bool {
     matches!(object, ObjectInput::Markup { kind, .. } if !kind.is_recursive())
+        || matches!(object, ObjectInput::LatexFragment { .. })
 }
 
 impl Document {
@@ -367,19 +383,7 @@ pub(super) fn compile_unwrap_object(
             let link = Link::cast(node).expect("grammar: LINK kind always casts");
             if let Some(desc) = link.description() {
                 let inner = desc.syntax().text_range();
-                return Ok(EditSet::new(
-                    doc.source(),
-                    vec![
-                        Edit {
-                            range: TextRange::new(range.start(), inner.start()),
-                            replacement: String::new(),
-                        },
-                        Edit {
-                            range: TextRange::new(inner.end(), range.end()),
-                            replacement: String::new(),
-                        },
-                    ],
-                )?);
+                return keep_inner(doc, range, inner);
             }
             let words = match link.shape() {
                 LinkShape::Bracket => {
@@ -410,22 +414,15 @@ pub(super) fn compile_unwrap_object(
                     .expect("grammar: TARGET kind always casts")
                     .name_range(),
             };
-            if inner == range {
-                return Ok(empty_edit_set(doc.source()));
-            }
-            Ok(EditSet::new(
-                doc.source(),
-                vec![
-                    Edit {
-                        range: TextRange::new(range.start(), inner.start()),
-                        replacement: String::new(),
-                    },
-                    Edit {
-                        range: TextRange::new(inner.end(), range.end()),
-                        replacement: String::new(),
-                    },
-                ],
-            )?)
+            keep_inner(doc, range, inner)
+        }
+        OrgSyntaxKind::LATEX_FRAGMENT => {
+            let fragment =
+                LatexFragment::cast(node).expect("grammar: LATEX_FRAGMENT kind always casts");
+            let body = fragment
+                .part_range(LatexFragmentPart::Body)
+                .expect("grammar: a LaTeX fragment always has a body");
+            keep_inner(doc, range, body)
         }
         _ if Markup::can_cast(node.kind()) => {
             let markup = Markup::cast(node).expect("grammar: markup kinds always cast");
@@ -435,25 +432,38 @@ pub(super) fn compile_unwrap_object(
                     unreachable!("grammar: markup always has a body between its markers")
                 }
             };
-            Ok(EditSet::new(
-                doc.source(),
-                vec![
-                    Edit {
-                        range: TextRange::new(range.start(), body.start()),
-                        replacement: String::new(),
-                    },
-                    Edit {
-                        range: TextRange::new(body.end(), range.end()),
-                        replacement: String::new(),
-                    },
-                ],
-            )?)
+            keep_inner(doc, range, body)
         }
         actual => Err(OperationError::WrongKind {
             expected: UNWRAP_KINDS,
             actual,
         }),
     }
+}
+
+/// The edit that removes what `range` holds around `inner`, keeping it;
+/// none when `inner` is all of it.
+fn keep_inner(
+    doc: &Document,
+    range: TextRange,
+    inner: TextRange,
+) -> Result<EditSet, OperationError> {
+    if inner == range {
+        return Ok(empty_edit_set(doc.source()));
+    }
+    Ok(EditSet::new(
+        doc.source(),
+        vec![
+            Edit {
+                range: TextRange::new(range.start(), inner.start()),
+                replacement: String::new(),
+            },
+            Edit {
+                range: TextRange::new(inner.end(), range.end()),
+                replacement: String::new(),
+            },
+        ],
+    )?)
 }
 
 /// The whole object as text, for an insert.
@@ -485,6 +495,21 @@ fn render_whole(object: &ObjectInput) -> Result<String, OperationError> {
             }
             Ok(format!("[fn:{label}]"))
         }
+        ObjectInput::LatexFragment { shape, body } => {
+            let (open, close) = latex_delimiters(*shape);
+            Ok(format!("{open}{body}{close}"))
+        }
+    }
+}
+
+/// The delimiters Org writes around a LaTeX fragment's body in `shape`.
+fn latex_delimiters(shape: LatexFragmentShape) -> (&'static str, &'static str) {
+    match shape {
+        LatexFragmentShape::InlineParen => ("\\(", "\\)"),
+        LatexFragmentShape::DisplayBracket => ("\\[", "\\]"),
+        LatexFragmentShape::DisplayDollar => ("$$", "$$"),
+        LatexFragmentShape::InlineDollar => ("$", "$"),
+        LatexFragmentShape::Command => ("", ""),
     }
 }
 
@@ -536,6 +561,13 @@ fn render_around(object: &ObjectInput, content: &str) -> Result<(String, String)
             }
             let m = kind.marker().to_string();
             Ok((m.clone(), m))
+        }
+        ObjectInput::LatexFragment { shape, body } => {
+            if !body.is_empty() || *shape == LatexFragmentShape::Command {
+                return Err(OperationError::InvalidText);
+            }
+            let (open, close) = latex_delimiters(*shape);
+            Ok((open.to_string(), close.to_string()))
         }
         ObjectInput::Timestamp(_) | ObjectInput::FootnoteReference { .. } => {
             Err(OperationError::InvalidText)
@@ -1309,6 +1341,150 @@ mod tests {
         assert_eq!(
             wrap("a b c\n", "b", stamp(TimestampShape::Active, 4, None)),
             Err(OperationError::InvalidText)
+        );
+    }
+
+    fn fragment(shape: LatexFragmentShape, body: &str) -> ObjectInput {
+        ObjectInput::LatexFragment {
+            shape,
+            body: body.to_string(),
+        }
+    }
+
+    #[test]
+    fn a_latex_fragment_is_written_in_its_shape() {
+        use LatexFragmentShape as S;
+        assert_eq!(
+            insert("So  holds.\n", 3, fragment(S::InlineParen, "x^2")).as_deref(),
+            Ok("So \\(x^2\\) holds.\n")
+        );
+        // Empty, for the caret to go inside.
+        assert_eq!(
+            insert("So  holds.\n", 3, fragment(S::InlineParen, "")).as_deref(),
+            Ok("So \\(\\) holds.\n")
+        );
+        assert_eq!(
+            insert("So  holds.\n", 3, fragment(S::InlineDollar, "x")).as_deref(),
+            Ok("So $x$ holds.\n")
+        );
+        assert_eq!(
+            insert("* Why \n", 6, fragment(S::InlineParen, "\\sqrt{2}")).as_deref(),
+            Ok("* Why \\(\\sqrt{2}\\)\n")
+        );
+        assert_eq!(
+            insert("| a |\n", 3, fragment(S::InlineParen, "n")).as_deref(),
+            Ok("| a\\(n\\) |\n")
+        );
+        // On a blank line it is a paragraph of its own.
+        assert_eq!(
+            insert(
+                "Before\n\n\n\nAfter\n",
+                8,
+                fragment(S::DisplayBracket, "  ")
+            )
+            .as_deref(),
+            Ok("Before\n\n\\[  \\]\n\nAfter\n")
+        );
+        assert_eq!(
+            insert("A \n", 2, fragment(S::DisplayDollar, "a+b")).as_deref(),
+            Ok("A $$a+b$$\n")
+        );
+        assert_eq!(
+            insert("A \n", 2, fragment(S::Command, "\\frac{a}{b}")).as_deref(),
+            Ok("A \\frac{a}{b}\n")
+        );
+        // What would not read back as a fragment there: `$` before a space,
+        // a body holding the closer, a blank line inside.
+        for (shape, body) in [
+            (S::InlineDollar, "x "),
+            (S::InlineParen, "a\\)b"),
+            (S::DisplayBracket, "a\n\nb"),
+            (S::Command, "plain"),
+        ] {
+            assert!(
+                matches!(
+                    insert("A  b\n", 2, fragment(shape, body)),
+                    Err(OperationError::NotAllowedHere { .. })
+                ),
+                "{shape:?} {body:?}"
+            );
+        }
+        // In a block of code it is the code's text, not an object.
+        assert!(matches!(
+            insert(
+                "#+begin_src sh\nx\n#+end_src\n",
+                16,
+                fragment(S::InlineParen, "x")
+            ),
+            Err(OperationError::NotAllowedHere { .. })
+        ));
+    }
+
+    #[test]
+    fn wrapping_in_a_latex_fragment_makes_the_text_its_body() {
+        use LatexFragmentShape as S;
+        assert_eq!(
+            wrap("Then n+1 more\n", "n+1", fragment(S::InlineParen, "")).as_deref(),
+            Ok("Then \\(n+1\\) more\n")
+        );
+        // What the text held stops being objects: it is LaTeX now.
+        assert_eq!(
+            wrap(
+                "Let a_1 and *b* be\n",
+                "a_1 and *b*",
+                fragment(S::InlineParen, "")
+            )
+            .as_deref(),
+            Ok("Let \\(a_1 and *b*\\) be\n")
+        );
+        // The body comes from the text; a command has no delimiters to wrap.
+        assert_eq!(
+            wrap("a b c\n", "b", fragment(S::InlineParen, "x")),
+            Err(OperationError::InvalidText)
+        );
+        assert_eq!(
+            wrap("a b c\n", "b", fragment(S::Command, "")),
+            Err(OperationError::InvalidText)
+        );
+        // A range across a link's edge.
+        assert_eq!(
+            wrap("a [[x][y z]] c\n", "z]] c", fragment(S::InlineParen, "")),
+            Err(OperationError::CrossesObject)
+        );
+    }
+
+    fn unwrap_fragment(src: &str) -> Result<String, OperationError> {
+        let doc = parse(src);
+        let node = doc
+            .root()
+            .descendants()
+            .find_map(LatexFragment::cast)
+            .expect("a fragment");
+        let op = Operation::UnwrapObject {
+            target: NodeRef::of(&node),
+        };
+        crate::compile(&doc, &op)?;
+        Ok(compile_write(&doc, &op).1)
+    }
+
+    #[test]
+    fn unwrap_a_latex_fragment_keeps_its_body() {
+        assert_eq!(
+            unwrap_fragment("So \\(n+1\\) holds.\n").as_deref(),
+            Ok("So n+1 holds.\n")
+        );
+        assert_eq!(
+            unwrap_fragment("So $x$ holds.\n").as_deref(),
+            Ok("So x holds.\n")
+        );
+        assert_eq!(
+            unwrap_fragment("A\n\\[\nx\n\\]\nB\n").as_deref(),
+            Ok("A\n\nx\n\nB\n")
+        );
+        // A command is its body: nothing changes.
+        assert_eq!(
+            unwrap_fragment("A \\frac{a}{b} B\n").as_deref(),
+            Ok("A \\frac{a}{b} B\n")
         );
     }
 }
