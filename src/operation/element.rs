@@ -1,6 +1,7 @@
 //! Elements by Org's names: the lines a new element is written as, wrapping
-//! a run of elements in a block or a drawer, taking it out again, and
-//! renaming one.
+//! a run of elements in a block, a drawer or a LaTeX environment, taking it
+//! out again, renaming one, and turning a block or a LaTeX environment into
+//! another.
 //!
 //! Every write is checked by a trial parse: the new text must read back as
 //! the element it was written as, holding what it was given, and every
@@ -269,13 +270,8 @@ fn render(element: &ElementInput, indent: &str) -> Result<String, OperationError
         ElementInput::Table { rows } => render_table(rows, indent),
         ElementInput::HorizontalRule => Ok(format!("{indent}-----\n")),
         ElementInput::LatexEnvironment { name, contents } => {
-            if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '*') {
-                return Err(OperationError::InvalidText);
-            }
-            Ok(format!(
-                "{indent}\\begin{{{name}}}\n{}{indent}\\end{{{name}}}\n",
-                ended(contents)
-            ))
+            let (open, close) = latex_markers(name, indent)?;
+            Ok(format!("{open}{}{close}\n", ended(contents)))
         }
         ElementInput::FootnoteDefinition { label, contents } => {
             if !super::insert::is_footnote_label(label) || !indent.is_empty() {
@@ -319,6 +315,18 @@ fn drawer_markers(name: &str, indent: &str) -> (String, String) {
     (format!("{indent}:{name}:\n"), format!("{indent}:END:"))
 }
 
+/// A LaTeX environment's begin line, with its line break, and its end line,
+/// without. `name` is LaTeX's: letters, digits and `*`.
+fn latex_markers(name: &str, indent: &str) -> Result<(String, String), OperationError> {
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '*') {
+        return Err(OperationError::InvalidText);
+    }
+    Ok((
+        format!("{indent}\\begin{{{name}}}\n"),
+        format!("{indent}\\end{{{name}}}"),
+    ))
+}
+
 /// Whether `node` is a block or drawer named `name` as written: Org's own
 /// block names compare without case, as the parser reads them.
 fn named(node: &SyntaxNode, name: &str) -> bool {
@@ -347,6 +355,10 @@ fn check_written(doc: &Document, element: &ElementInput) -> Result<(), Operation
             contents: String::new(),
         },
         ElementInput::Drawer { name, .. } => ElementInput::Drawer {
+            name: name.clone(),
+            contents: String::new(),
+        },
+        ElementInput::LatexEnvironment { name, .. } => ElementInput::LatexEnvironment {
             name: name.clone(),
             contents: String::new(),
         },
@@ -454,6 +466,16 @@ pub(super) fn compile_wrap_in_element(
             let (open, close) = drawer_markers(name, indent);
             (open, close, Cow::Borrowed(text), OrgSyntaxKind::DRAWER)
         }
+        // LaTeX holds the run as written.
+        ElementInput::LatexEnvironment { name, contents } if contents.is_empty() => {
+            let (open, close) = latex_markers(name, indent)?;
+            (
+                open,
+                close,
+                Cow::Borrowed(text),
+                OrgSyntaxKind::LATEX_ENVIRONMENT,
+            )
+        }
         _ => return Err(OperationError::InvalidText),
     };
     let close = if at_eof {
@@ -495,12 +517,7 @@ pub(super) fn compile_wrap_in_element(
     else {
         return Err(refused);
     };
-    let holds = match kind {
-        OrgSyntaxKind::DRAWER => {
-            Drawer::cast(new.clone()).is_some_and(|d| next.slice(d.body_range()) == ended(text))
-        }
-        _ => Block::cast(new.clone()).is_some_and(|b| body_text(&next, &b) == ended(text)),
-    };
+    let holds = held(&next, &new) == ended(text);
     let wrapped = TextRange::at(start, written);
     if !holds
         || !new.text_range().contains_range(wrapped)
@@ -701,6 +718,115 @@ pub(super) fn compile_set_element_name(
     };
     let (_, body, _) = element_lines(doc, &node);
     if !keeps_inside(doc, body, is_opaque(from), &renamed) {
+        return Err(refused);
+    }
+    Ok(set)
+}
+
+/// The kinds [`crate::Operation::ConvertElement`] turns into one another.
+const CONVERTIBLE_KINDS: &[OrgSyntaxKind] = &[
+    OrgSyntaxKind::SRC_BLOCK,
+    OrgSyntaxKind::EXAMPLE_BLOCK,
+    OrgSyntaxKind::EXPORT_BLOCK,
+    OrgSyntaxKind::COMMENT_BLOCK,
+    OrgSyntaxKind::VERSE_BLOCK,
+    OrgSyntaxKind::QUOTE_BLOCK,
+    OrgSyntaxKind::CENTER_BLOCK,
+    OrgSyntaxKind::SPECIAL_BLOCK,
+    OrgSyntaxKind::LATEX_ENVIRONMENT,
+];
+
+pub(super) fn compile_convert_element(
+    doc: &Document,
+    target: NodeRef,
+    element: &ElementInput,
+) -> Result<EditSet, OperationError> {
+    let node = target.resolve(doc).ok_or(OperationError::StaleTarget)?;
+    let from = node.kind();
+    if !CONVERTIBLE_KINDS.contains(&from) {
+        return Err(OperationError::WrongKind {
+            expected: CONVERTIBLE_KINDS,
+            actual: from,
+        });
+    }
+    let text = held(doc, &node);
+    let (open, body, close) = element_lines(doc, &node);
+    let indent = line_indent(doc, node.text_range().start());
+    let (begin, end, to, input) = match element {
+        ElementInput::Block {
+            name,
+            parameters,
+            contents,
+        } if contents.is_empty() => {
+            check_written(doc, element)?;
+            let (begin, end) = block_markers(name, parameters, indent);
+            let input = ElementInput::Block {
+                name: name.clone(),
+                parameters: parameters.clone(),
+                contents: text.clone(),
+            };
+            (begin, end, block_kind(name, false), input)
+        }
+        ElementInput::LatexEnvironment { name, contents } if contents.is_empty() => {
+            let (begin, end) = latex_markers(name, indent)?;
+            let input = ElementInput::LatexEnvironment {
+                name: name.clone(),
+                contents: text.clone(),
+            };
+            (begin, end, OrgSyntaxKind::LATEX_ENVIRONMENT, input)
+        }
+        _ => return Err(OperationError::InvalidText),
+    };
+    // Only what changes is edited, so an offset in a body kept as it was
+    // maps to where it now is.
+    let line_break = if doc.slice(close).ends_with('\n') {
+        "\n"
+    } else {
+        ""
+    };
+    let mut edits = vec![Edit {
+        range: open,
+        replacement: begin,
+    }];
+    let rewritten = if holds_code(to) {
+        escape_code(&text).into_owned()
+    } else {
+        text
+    };
+    if rewritten != doc.slice(body) {
+        edits.push(Edit {
+            range: body,
+            replacement: rewritten,
+        });
+    }
+    edits.push(Edit {
+        range: close,
+        replacement: format!("{end}{line_break}"),
+    });
+    let set = EditSet::new(doc.source(), edits)?;
+    let next = doc.apply(&set);
+    let start = node.text_range().start();
+    let refused = OperationError::NotAllowedHere {
+        kind: to,
+        scope: node.parent().map_or(OrgSyntaxKind::DOCUMENT, |p| p.kind()),
+    };
+    let Some(new) = next
+        .root()
+        .descendants()
+        .find(|n| n.kind() == to && n.text_range().start() == start)
+    else {
+        return Err(refused);
+    };
+    if !reads_as(&next, &new, &input)
+        || !keeps_inside(doc, body, holds_literal(from), &new)
+        || !same_outside(
+            doc,
+            &Element::cast(node.clone()).ok_or_else(|| refused.clone())?,
+            node.text_range(),
+            &next,
+            &new,
+        )
+    {
         return Err(refused);
     }
     Ok(set)
@@ -1089,7 +1215,7 @@ fn common_suffix(a: &str, b: &str) -> usize {
 /// whatever it was given as its text, and text that was code (`from_code`)
 /// is read as Org once it is out, so neither is compared.
 fn keeps_inside(doc: &Document, range: TextRange, from_code: bool, block: &SyntaxNode) -> bool {
-    if from_code || is_opaque(block.kind()) {
+    if from_code || holds_literal(block.kind()) {
         return true;
     }
     // The nodes in `within` under `root`, the paragraphs left out, from the
@@ -1132,6 +1258,23 @@ fn is_opaque(kind: OrgSyntaxKind) -> bool {
     Block::can_cast(kind)
         && crate::parser::grammar::forms::block::block_body_mode(kind)
             == crate::parser::grammar::drive::frame::BodyMode::Opaque
+}
+
+/// Whether an element of `kind` holds its body as text, never as Org's
+/// elements: an opaque block or a LaTeX environment.
+fn holds_literal(kind: OrgSyntaxKind) -> bool {
+    is_opaque(kind) || kind == OrgSyntaxKind::LATEX_ENVIRONMENT
+}
+
+/// What a block, a drawer or a LaTeX environment holds, as an
+/// [`ElementInput`] is given it: code unescaped, Org text and LaTeX as
+/// written.
+fn held(doc: &Document, node: &SyntaxNode) -> String {
+    if let Some(block) = Block::cast(node.clone()) {
+        return body_text(doc, &block);
+    }
+    let (_, body, _) = element_lines(doc, node);
+    doc.slice(body).to_owned()
 }
 
 /// The block or drawer `target` names.
@@ -2156,6 +2299,171 @@ mod tests {
         assert_eq!(
             affiliated(src, "", Some("x")),
             Err(OperationError::InvalidKeyword)
+        );
+    }
+
+    fn latex(name: &str) -> ElementInput {
+        ElementInput::LatexEnvironment {
+            name: name.to_owned(),
+            contents: String::new(),
+        }
+    }
+
+    /// `src` with the element starting at `marker` turned into `element`.
+    fn convert(src: &str, marker: &str, kind: OrgSyntaxKind, element: ElementInput) -> String {
+        let at = TextSize::try_from(src.find(marker).expect("the element")).expect("small");
+        match run(
+            src,
+            &Operation::ConvertElement {
+                target: NodeRef::at(at, kind),
+                element,
+            },
+        ) {
+            Ok(out) => out,
+            Err(e) => format!("refused: {e:?}"),
+        }
+    }
+
+    #[test]
+    fn wraps_paragraphs_in_a_latex_environment_as_written() {
+        let src = "Before.\n\na^2 + b^2\n= c^2\n\nAfter.\n";
+        assert_eq!(
+            run(src, &wrap((9, 25), latex("equation*"))).unwrap(),
+            "Before.\n\n\\begin{equation*}\na^2 + b^2\n= c^2\n\\end{equation*}\n\nAfter.\n"
+        );
+        // A run holding the environment's own end line does not read back.
+        let src = "x\n\\end{equation*}\n";
+        assert!(matches!(
+            run(src, &wrap((0, 18), latex("equation*"))),
+            Err(OperationError::NotAllowedHere { .. })
+        ));
+        assert_eq!(
+            run("x\n", &wrap((0, 2), latex("a b"))),
+            Err(OperationError::InvalidText)
+        );
+    }
+
+    #[test]
+    fn converts_code_into_a_latex_environment_unescaped() {
+        let src =
+            "#+NAME: sq\n#+begin_src python :results output\n,#+x^2\n\n  y\n#+end_src\n\nAfter.\n";
+        assert_eq!(
+            convert(src, "#+begin", OrgSyntaxKind::SRC_BLOCK, latex("equation*")),
+            "#+NAME: sq\n\\begin{equation*}\n#+x^2\n\n  y\n\\end{equation*}\n\nAfter.\n"
+        );
+        // A line LaTeX would hold that Org reads as a heading ends it.
+        let src = "#+begin_src latex\n,* x\n#+end_src\n";
+        assert!(
+            convert(src, "#+begin", OrgSyntaxKind::SRC_BLOCK, latex("equation*"))
+                .starts_with("refused: NotAllowedHere")
+        );
+    }
+
+    #[test]
+    fn converts_a_latex_environment_into_code_escaped() {
+        let src = "#+NAME: eq\n\\begin{align*}\n#+a &= b\n\\end{align*}\nAfter.\n";
+        assert_eq!(
+            convert(
+                src,
+                "\\begin",
+                OrgSyntaxKind::LATEX_ENVIRONMENT,
+                block("src", "latex", "")
+            ),
+            "#+NAME: eq\n#+begin_src latex\n,#+a &= b\n#+end_src\nAfter.\n"
+        );
+        // Into a quote: the LaTeX as Org text, kept as written.
+        let src = "\\begin{equation*}\nx = 1\n\\end{equation*}\n";
+        assert_eq!(
+            convert(
+                src,
+                "\\begin",
+                OrgSyntaxKind::LATEX_ENVIRONMENT,
+                block("quote", "", "")
+            ),
+            "#+begin_quote\nx = 1\n#+end_quote\n"
+        );
+    }
+
+    #[test]
+    fn converts_keeping_indentation_and_empty_bodies() {
+        let src = "- item\n  #+begin_quote\n  a\n  #+end_quote\n";
+        assert_eq!(
+            convert(
+                src,
+                "#+begin",
+                OrgSyntaxKind::QUOTE_BLOCK,
+                latex("equation*")
+            ),
+            "- item\n  \\begin{equation*}\n  a\n  \\end{equation*}\n"
+        );
+        let src = "#+begin_example\n#+end_example";
+        assert_eq!(
+            convert(
+                src,
+                "#+begin",
+                OrgSyntaxKind::EXAMPLE_BLOCK,
+                latex("equation*")
+            ),
+            "\\begin{equation*}\n\\end{equation*}"
+        );
+    }
+
+    #[test]
+    fn refuses_a_conversion_that_would_not_read_back() {
+        // LaTeX holding a quote's end line, or a heading line, is no quote.
+        let src = "\\begin{equation*}\n#+end_quote\n\\end{equation*}\n";
+        assert!(
+            convert(
+                src,
+                "\\begin",
+                OrgSyntaxKind::LATEX_ENVIRONMENT,
+                block("quote", "", "")
+            )
+            .starts_with("refused: NotAllowedHere")
+        );
+        // Code holding the environment's end line.
+        let src = "#+begin_src latex\n\\end{equation*}\n#+end_src\n";
+        assert!(
+            convert(src, "#+begin", OrgSyntaxKind::SRC_BLOCK, latex("equation*"))
+                .starts_with("refused: NotAllowedHere")
+        );
+        // A drawer is not converted, and the new element is given empty.
+        let src = ":NOTES:\nx\n:END:\n";
+        assert!(
+            convert(src, ":NOTES:", OrgSyntaxKind::DRAWER, latex("equation*"))
+                .starts_with("refused: WrongKind")
+        );
+        let src = "#+begin_quote\nx\n#+end_quote\n";
+        assert_eq!(
+            convert(
+                src,
+                "#+begin",
+                OrgSyntaxKind::QUOTE_BLOCK,
+                ElementInput::LatexEnvironment {
+                    name: "equation*".to_owned(),
+                    contents: "y".to_owned(),
+                }
+            ),
+            "refused: InvalidText"
+        );
+    }
+
+    #[test]
+    fn converting_maps_an_offset_in_a_body_kept_as_it_was() {
+        let src = "#+begin_quote\nabc\n#+end_quote\n";
+        let doc = parse(src);
+        let set = compile(
+            &doc,
+            &Operation::ConvertElement {
+                target: NodeRef::at(TextSize::from(0), OrgSyntaxKind::QUOTE_BLOCK),
+                element: latex("equation*"),
+            },
+        )
+        .unwrap();
+        // The `b` of `abc`, after the begin line.
+        assert_eq!(
+            set.map_offset(TextSize::from(15), crate::Bias::Left),
+            TextSize::from(19)
         );
     }
 }

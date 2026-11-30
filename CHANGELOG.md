@@ -54,6 +54,15 @@ is what Org does with a value, not its syntax.
 
 ### Added
 
+- `Operation::ConvertElement { target, element }`: a block or a LaTeX
+  environment turned into another block or LaTeX environment, what it
+  holds kept (code unescaped coming out of a src, example or export block
+  and escaped going in, Org text and LaTeX as written), its affiliated
+  keywords and the blank lines after it staying where they are; checked by
+  the trial parse, so a body the new element would not hold as it is is
+  refused.
+- `WrapInElement` takes a LaTeX environment: the run becomes its body, as
+  written.
 - `UnwrapElement` takes a LaTeX environment too: its begin and end lines
   go and its body stays, as written.
 - `ElementInput::LatexEnvironment { name, contents }`: a LaTeX

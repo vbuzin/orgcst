@@ -467,21 +467,24 @@ pub enum Operation {
         target: NodeRef,
     },
 
-    /// Make the elements in `range` the contents of a new block or drawer.
-    /// `range` runs from the first element's start (its affiliated keywords
-    /// included) to the last one's end, all of them siblings; blank lines
-    /// after the last one stay after the new element. The markers take the
-    /// first line's indentation. In a src, example or export block the
-    /// contents are escaped as code ([`crate::escape_code`]).
+    /// Make the elements in `range` the contents of a new block, drawer or
+    /// LaTeX environment. `range` runs from the first element's start (its
+    /// affiliated keywords included) to the last one's end, all of them
+    /// siblings; blank lines after the last one stay after the new element.
+    /// The markers take the first line's indentation. In a src, example or
+    /// export block the contents are escaped as code
+    /// ([`crate::escape_code`]); a LaTeX environment holds them as written.
     ///
     /// [`OperationError::InvalidOffset`] when `range` does not hold a run of
     /// whole sibling elements; [`OperationError::InvalidText`] when
-    /// `element` is not a block or a drawer with empty contents, or its name
-    /// cannot be written; [`OperationError::NotAllowedHere`] when the result
-    /// would not read back as the new element holding the run, every other
-    /// node as it was (a drawer inside a drawer, a block inside one of its own
-    /// name), or the run would not keep its elements inside it: a verse holds
-    /// only text, so only paragraphs become its lines.
+    /// `element` is not a block, a drawer or a LaTeX environment with empty
+    /// contents, or its name cannot be written;
+    /// [`OperationError::NotAllowedHere`] when the result would not read
+    /// back as the new element holding the run, every other node as it was
+    /// (a drawer inside a drawer, a block inside one of its own name, LaTeX
+    /// holding its own end line), or the run would not keep its elements
+    /// inside it: a verse holds only text, so only paragraphs become its
+    /// lines.
     WrapInElement {
         /// The run of elements to wrap.
         range: TextRange,
@@ -539,6 +542,30 @@ pub enum Operation {
         target: NodeRef,
         /// The new name.
         name: String,
+    },
+
+    /// Turn a block or a LaTeX environment into the block or LaTeX
+    /// environment `element` names, its contents empty: what it holds is
+    /// kept, code unescaped coming out of a src, example or export block and
+    /// escaped going into one ([`crate::escape_code`]), Org text and LaTeX
+    /// as written. The begin line is written from `element` (a block's
+    /// parameters included) and the end line by its name, both with the
+    /// begin line's indentation. Affiliated keywords before it stay, and so
+    /// do the blank lines after it.
+    ///
+    /// A drawer or a dynamic block is [`OperationError::WrongKind`];
+    /// [`OperationError::InvalidText`] when `element` is not a block or a
+    /// LaTeX environment with empty contents, or its name cannot be written;
+    /// [`OperationError::NotAllowedHere`] when the result would not read
+    /// back as the new element holding the same text, every other node as
+    /// it was: Org text holding a heading line or its own end line, LaTeX
+    /// holding `\end{NAME}`, or a body whose elements the new block would
+    /// not keep (a list in a verse).
+    ConvertElement {
+        /// The block or LaTeX environment.
+        target: NodeRef,
+        /// The block or LaTeX environment it becomes, its contents empty.
+        element: ElementInput,
     },
 
     /// Replace `range`, inside a src, example or export block's body, with
@@ -982,6 +1009,9 @@ pub fn compile(doc: &Document, op: &Operation) -> Result<EditSet, OperationError
         Operation::CloseElement { at } => element::compile_close_element(doc, *at),
         Operation::SetElementName { target, name } => {
             element::compile_set_element_name(doc, *target, name)
+        }
+        Operation::ConvertElement { target, element } => {
+            element::compile_convert_element(doc, *target, element)
         }
         Operation::ReplaceText { range, replacement } => {
             text::compile_replace_text(doc, *range, replacement)
@@ -1443,7 +1473,9 @@ pub(crate) fn assert_envelope(doc: &Document, op: &Operation, set: &EditSet) {
         Operation::WrapInElement { range, .. } => {
             assert_edits_within(set, *range);
         }
-        Operation::UnwrapElement { target } | Operation::SetElementName { target, .. } => {
+        Operation::UnwrapElement { target }
+        | Operation::SetElementName { target, .. }
+        | Operation::ConvertElement { target, .. } => {
             let node = target.resolve(doc).expect("live element");
             assert_edits_within(set, node.text_range());
         }
