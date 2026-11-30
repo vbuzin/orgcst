@@ -118,7 +118,7 @@ pub use ast::{
 };
 pub use document::Document;
 pub use edit::{Anchor, Bias, Edit, EditSet, EditSetError};
-pub use entities::{EntityDef, EntityForm, entity_form};
+pub use entities::{EntityDef, EntityForm, builtin_entities, entity_form};
 pub use operation::{
     ClockInput, ElementInput, HeadingInput, NodeRef, ObjectInput, Operation, OperationError,
     PlanningPatch, PropertyEdit, SlotPatch, SubtreeDest, TableRowInput, TimestampInput, WordEdit,

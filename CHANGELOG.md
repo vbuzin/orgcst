@@ -54,6 +54,8 @@ is what Org does with a value, not its syntax.
 
 ### Added
 
+- `builtin_entities`: Org's own entity table (`org-entities`), sorted by
+  name, for a caller that lists or shows every entity.
 - `ObjectInput::LatexFragment { shape, body }`: a LaTeX fragment written in
   any of its shapes (`\(body\)`, `\[body\]`, `$body$`, `$$body$$`, or a
   command as its body) through `InsertObject`, and around a range through

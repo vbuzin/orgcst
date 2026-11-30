@@ -578,6 +578,13 @@ pub(crate) static BUILTIN_ENTITIES: &[EntityDef] = &[
     entity("zwnj", "\\/{}", false, "&zwnj;", "", "", "\u{200c}"),
 ];
 
+/// Org's own entities (`org-entities`), sorted by name: the table a
+/// document's entities are read against before any it adds.
+#[must_use]
+pub fn builtin_entities() -> &'static [EntityDef] {
+    BUILTIN_ENTITIES
+}
+
 /// Look up a builtin entity by exact name (binary search).
 ///
 /// Recognition goes through [`crate::ParseConfig::entity_get`] instead, so
