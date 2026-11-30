@@ -521,7 +521,12 @@ pub(super) fn compile_wrap_in_element(
     let wrapped = TextRange::at(start, written);
     if !holds
         || !new.text_range().contains_range(wrapped)
-        || !keeps_inside(doc, TextRange::new(start, end), false, &new)
+        || !keeps_inside(
+            doc,
+            TextRange::new(start, last.full_range().end()),
+            false,
+            &new,
+        )
         || !same_outside(
             doc,
             &first,
@@ -1339,7 +1344,8 @@ fn block_name_ranges(doc: &Document, node: &SyntaxNode) -> (TextRange, TextRange
 }
 
 /// The first and last element of the sibling run `range` holds exactly, from
-/// the first one's affiliated keywords to the last one's end.
+/// the first one's affiliated keywords, or its own start after them, to the
+/// last one's end.
 fn element_run(doc: &Document, range: TextRange) -> Result<(Element, Element), OperationError> {
     if range.is_empty() || range.end() > TextSize::of(doc.source()) {
         return Err(OperationError::InvalidOffset);
@@ -1348,7 +1354,10 @@ fn element_run(doc: &Document, range: TextRange) -> Result<(Element, Element), O
         .root()
         .descendants()
         .filter_map(Element::cast)
-        .find(|e| e.full_range().start() == range.start())
+        .find(|e| {
+            e.full_range().start() == range.start()
+                || e.syntax().text_range().start() == range.start()
+        })
         .ok_or(OperationError::InvalidOffset)?;
     let mut last = first.clone();
     loop {
@@ -2464,6 +2473,40 @@ mod tests {
         assert_eq!(
             set.map_offset(TextSize::from(15), crate::Bias::Left),
             TextSize::from(19)
+        );
+    }
+
+    #[test]
+    fn wrapping_from_an_elements_own_start_leaves_its_keywords_to_the_new_one() {
+        let src = "#+NAME: p\nText.\n\nAfter.\n";
+        assert_eq!(
+            run(src, &wrap((10, 16), block("quote", "", ""))).unwrap(),
+            "#+NAME: p\n#+begin_quote\nText.\n#+end_quote\n\nAfter.\n"
+        );
+        // From the keywords, they go inside.
+        assert_eq!(
+            run(src, &wrap((0, 16), block("quote", "", ""))).unwrap(),
+            "#+begin_quote\n#+NAME: p\nText.\n#+end_quote\n\nAfter.\n"
+        );
+        let src = "#+NAME: eq\n\\begin{align*}\na &= b\n\\end{align*}\n";
+        assert_eq!(
+            run(src, &wrap((11, 46), block("src", "latex", ""))).unwrap(),
+            "#+NAME: eq\n#+begin_src latex\n\\begin{align*}\na &= b\n\\end{align*}\n#+end_src\n"
+        );
+    }
+
+    #[test]
+    fn wraps_an_element_with_blank_lines_after_it() {
+        // The run's container is the one holding the element whole, its
+        // blank lines included, never the element itself.
+        assert_eq!(
+            run("| a |\n\nAfter.\n", &wrap((0, 6), block("quote", "", ""))).unwrap(),
+            "#+begin_quote\n| a |\n#+end_quote\n\nAfter.\n"
+        );
+        let src = "#+NAME: eq\n\\begin{equation}\nx\n\\end{equation}\n\nAfter.\n";
+        assert_eq!(
+            run(src, &wrap((11, 46), block("quote", "", ""))).unwrap(),
+            "#+NAME: eq\n#+begin_quote\n\\begin{equation}\nx\n\\end{equation}\n#+end_quote\n\nAfter.\n"
         );
     }
 }

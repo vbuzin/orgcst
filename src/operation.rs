@@ -468,9 +468,11 @@ pub enum Operation {
     },
 
     /// Make the elements in `range` the contents of a new block, drawer or
-    /// LaTeX environment. `range` runs from the first element's start (its
-    /// affiliated keywords included) to the last one's end, all of them
-    /// siblings; blank lines after the last one stay after the new element.
+    /// LaTeX environment. `range` runs from the first element's start to the
+    /// last one's end, all of them siblings: from its affiliated keywords,
+    /// which then go inside, or from its own first line, so that they stay
+    /// before the new element and are its. Blank lines after the last one
+    /// stay after the new element.
     /// The markers take the first line's indentation. In a src, example or
     /// export block the contents are escaped as code
     /// ([`crate::escape_code`]); a LaTeX environment holds them as written.

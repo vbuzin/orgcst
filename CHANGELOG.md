@@ -25,6 +25,13 @@ is what Org does with a value, not its syntax.
 - `Document::expand`: an editor's expand-selection; `ancestor_ranges` stays.
 - `Headline::is_archived`: the archive tag is `org-archive-tag`, an option.
 
+### Fixed
+
+- `WrapInElement` no longer refuses an element other than a paragraph that
+  has blank lines after it (a table, a list, a LaTeX environment): the
+  check that the run keeps its elements read the element itself as their
+  container.
+
 ### Changed
 
 - `WrapInObject` over a range that is exactly one object wraps that object,
@@ -62,7 +69,9 @@ is what Org does with a value, not its syntax.
   the trial parse, so a body the new element would not hold as it is is
   refused.
 - `WrapInElement` takes a LaTeX environment: the run becomes its body, as
-  written.
+  written. A run may start at its first element's own first line, after
+  its affiliated keywords, which then stay before the new element and are
+  its.
 - `UnwrapElement` takes a LaTeX environment too: its begin and end lines
   go and its body stays, as written.
 - `ElementInput::LatexEnvironment { name, contents }`: a LaTeX
