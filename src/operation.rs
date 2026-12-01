@@ -29,7 +29,9 @@ pub use insert::ObjectInput;
 pub use locate::{NodeRef, SubtreeDest, apply_locating, payload_start};
 pub use restructure::relevel_text;
 
-use crate::ast::{Delay, LinkShape, Repeater, TimestampPoint, TimestampShape};
+use crate::ast::{
+    CheckboxState, CookieValue, Delay, LinkShape, Repeater, TimestampPoint, TimestampShape,
+};
 use crate::edit::{EditSet, EditSetError};
 use crate::writer::{SynthesisError, TimestampProblem, TitleProblem, render_priority};
 use crate::{Document, OrgSyntaxKind, PriorityAtom, TextRange, TextSize};
@@ -332,6 +334,27 @@ pub enum Operation {
     ToggleCheckbox {
         /// The list item.
         target: NodeRef,
+    },
+    /// Set an item's checkbox: `Some` writes `[ ]`, `[X]` or `[-]`, adding
+    /// a box where the item has none; `None` removes the box and the space
+    /// after it. Setting the state a box already has is an empty set. Parent
+    /// checkboxes and statistics cookies are not updated: what a box counts
+    /// toward is the caller's.
+    SetCheckbox {
+        /// The list item.
+        target: NodeRef,
+        /// The box's new state, or `None` for no box.
+        state: Option<CheckboxState>,
+    },
+    /// Rewrite a statistics cookie with `value`: `[done/total]`, `[n%]` or
+    /// a form with a number left out. The shape follows the value, so a
+    /// fraction can become a percentage. Writing what is there is an empty
+    /// set.
+    SetCookie {
+        /// The `STATISTICS_COOKIE` object.
+        target: NodeRef,
+        /// What the cookie reads.
+        value: CookieValue,
     },
     /// Replace the keyword value. An empty `value` removes it, leaving
     /// `#+KEY:\n`. Newlines are [`OperationError::InvalidKeyword`].
@@ -1054,6 +1077,10 @@ pub fn compile(doc: &Document, op: &Operation) -> Result<EditSet, OperationError
             by,
         } => structure::compile_relevel(doc, *target, *with_subtree, *by, false),
         Operation::ToggleCheckbox { target } => object::compile_toggle_checkbox(doc, *target),
+        Operation::SetCheckbox { target, state } => {
+            object::compile_set_checkbox(doc, *target, *state)
+        }
+        Operation::SetCookie { target, value } => object::compile_set_cookie(doc, *target, *value),
         Operation::SetKeyword { target, value } => object::compile_set_keyword(doc, *target, value),
         Operation::InsertKeyword { key, value } => object::compile_insert_keyword(doc, key, value),
         Operation::RemoveKeyword { target } => object::compile_remove_keyword(doc, *target),
@@ -1477,10 +1504,14 @@ pub(crate) fn assert_envelope(doc: &Document, op: &Operation, set: &EditSet) {
             allowed.push(TextRange::new(outline.heading().range().start(), end));
             assert_edits_allowed(set, &allowed);
         }
-        Operation::ToggleCheckbox { target } => {
+        Operation::ToggleCheckbox { target } | Operation::SetCheckbox { target, .. } => {
             let item = Item::cast(target.resolve(doc).expect("live item")).expect("ITEM");
             let dests = dests_of(item.part_insert_point(ItemPart::Checkbox));
             assert_construct_envelope(set, item.range(), &dests);
+        }
+        Operation::SetCookie { target, .. } => {
+            let node = target.resolve(doc).expect("live cookie");
+            assert_edits_within(set, node.text_range());
         }
         Operation::SetKeyword { target, .. } => {
             let keyword =

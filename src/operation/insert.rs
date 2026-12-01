@@ -85,6 +85,13 @@ pub enum ObjectInput {
         /// What LaTeX reads.
         body: String,
     },
+    /// A statistics cookie, `[done/total]` or `[n%]`, or a form with a
+    /// number left out (`[/]`, `[%]`). What it counts is the caller's. It
+    /// holds no text, so it never wraps.
+    StatisticsCookie {
+        /// What the cookie reads.
+        value: crate::CookieValue,
+    },
 }
 
 impl ObjectInput {
@@ -99,6 +106,7 @@ impl ObjectInput {
             Self::Timestamp(_) => OrgSyntaxKind::TIMESTAMP,
             Self::FootnoteReference { .. } => OrgSyntaxKind::FOOTNOTE_REFERENCE,
             Self::LatexFragment { .. } => OrgSyntaxKind::LATEX_FRAGMENT,
+            Self::StatisticsCookie { .. } => OrgSyntaxKind::STATISTICS_COOKIE,
         }
     }
 
@@ -116,6 +124,7 @@ impl ObjectInput {
             Self::Timestamp(_) => (OrgSyntaxKind::TIMESTAMP, None),
             Self::FootnoteReference { .. } => (OrgSyntaxKind::FOOTNOTE_REFERENCE, None),
             Self::LatexFragment { .. } => (OrgSyntaxKind::LATEX_FRAGMENT, None),
+            Self::StatisticsCookie { .. } => (OrgSyntaxKind::STATISTICS_COOKIE, None),
         }
     }
 }
@@ -499,6 +508,7 @@ fn render_whole(object: &ObjectInput) -> Result<String, OperationError> {
             let (open, close) = latex_delimiters(*shape);
             Ok(format!("{open}{body}{close}"))
         }
+        ObjectInput::StatisticsCookie { value } => Ok(crate::writer::render_cookie(*value)),
     }
 }
 
@@ -569,9 +579,9 @@ fn render_around(object: &ObjectInput, content: &str) -> Result<(String, String)
             let (open, close) = latex_delimiters(*shape);
             Ok((open.to_string(), close.to_string()))
         }
-        ObjectInput::Timestamp(_) | ObjectInput::FootnoteReference { .. } => {
-            Err(OperationError::InvalidText)
-        }
+        ObjectInput::Timestamp(_)
+        | ObjectInput::FootnoteReference { .. }
+        | ObjectInput::StatisticsCookie { .. } => Err(OperationError::InvalidText),
     }
 }
 
@@ -1304,6 +1314,44 @@ mod tests {
         // It holds no text, so it never wraps.
         assert_eq!(
             wrap("a b c\n", "b", reference("1")),
+            Err(OperationError::InvalidText)
+        );
+    }
+
+    #[test]
+    fn a_statistics_cookie_is_written_in_a_title_and_an_item() {
+        use crate::CookieValue;
+        let fraction = ObjectInput::StatisticsCookie {
+            value: CookieValue::Fraction {
+                done: Some(1),
+                total: Some(3),
+            },
+        };
+        let percent = ObjectInput::StatisticsCookie {
+            value: CookieValue::Percent { value: Some(33) },
+        };
+        let empty = ObjectInput::StatisticsCookie {
+            value: CookieValue::Empty,
+        };
+        assert_eq!(
+            insert("* Party \n", 8, fraction.clone()).as_deref(),
+            Ok("* Party [1/3]\n")
+        );
+        assert_eq!(
+            insert("* TODO Party  :home:\n", 13, percent.clone()).as_deref(),
+            Ok("* TODO Party [33%] :home:\n")
+        );
+        assert_eq!(
+            insert("- [-] call people \n  - [ ] Peter\n", 18, empty).as_deref(),
+            Ok("- [-] call people [/]\n  - [ ] Peter\n")
+        );
+        // Not in a block of code, and it holds no text, so it never wraps.
+        assert!(matches!(
+            insert("#+begin_src sh\nx\n#+end_src\n", 16, fraction.clone()),
+            Err(OperationError::NotAllowedHere { .. })
+        ));
+        assert_eq!(
+            wrap("a b c\n", "b", percent),
             Err(OperationError::InvalidText)
         );
     }

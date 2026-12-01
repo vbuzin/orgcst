@@ -5,13 +5,14 @@ use super::field::{optional_part_edit, replace_content_or_fill};
 use super::locate::resolve_view;
 use super::map_synthesis;
 use crate::ast::{
-    AstNode, CheckboxState, HasParts, Item, ItemPart, Keyword, KeywordPart, Link, LinkPart,
-    LinkShape, PartSpan,
+    AstNode, CheckboxState, CookieValue, HasParts, Item, ItemPart, Keyword, KeywordPart, Link,
+    LinkPart, LinkShape, PartSpan, StatisticsCookie,
 };
 use crate::edit::EditSet;
 use crate::parser::grammar::forms::link::is_whole_plain_path;
 use crate::writer::{
-    invalid_link_description, render_checkbox, render_link, render_link_description_insert,
+    invalid_link_description, render_checkbox, render_cookie, render_link,
+    render_link_description_insert,
 };
 use crate::{
     Document, NodeRef, OperationError, OrgSyntaxKind, TextRange, TextSize, escape_link_path,
@@ -21,6 +22,7 @@ use crate::{
 const ITEM_KINDS: &[OrgSyntaxKind] = &[OrgSyntaxKind::ITEM];
 const KEYWORD_KINDS: &[OrgSyntaxKind] = &[OrgSyntaxKind::KEYWORD, OrgSyntaxKind::SETTING_KEYWORD];
 const LINK_KINDS: &[OrgSyntaxKind] = &[OrgSyntaxKind::LINK];
+const COOKIE_KINDS: &[OrgSyntaxKind] = &[OrgSyntaxKind::STATISTICS_COOKIE];
 
 pub(super) fn compile_toggle_checkbox(
     doc: &Document,
@@ -47,6 +49,30 @@ pub(super) fn compile_toggle_checkbox(
             unreachable!("grammar: item checkbox is present or absent")
         }
     }
+}
+
+pub(super) fn compile_set_checkbox(
+    doc: &Document,
+    target: NodeRef,
+    state: Option<CheckboxState>,
+) -> Result<EditSet, OperationError> {
+    let item = resolve_view::<Item>(doc, target, ITEM_KINDS)?;
+    let frag = state.map(render_checkbox);
+    optional_part_edit(doc, item.part_span(ItemPart::Checkbox), frag.as_deref())?.into_edit_set(doc)
+}
+
+pub(super) fn compile_set_cookie(
+    doc: &Document,
+    target: NodeRef,
+    value: CookieValue,
+) -> Result<EditSet, OperationError> {
+    let cookie = resolve_view::<StatisticsCookie>(doc, target, COOKIE_KINDS)?;
+    let range = cookie.syntax().text_range();
+    let text = render_cookie(value);
+    if doc.slice(range) == text {
+        return Ok(empty_edit_set(doc.source()));
+    }
+    Ok(EditSet::single(doc.source(), range, text)?)
 }
 
 pub(super) fn compile_set_keyword(
@@ -520,6 +546,80 @@ mod tests {
         let doc = parse("- [-] item\n");
         let (_, text) = compile_write(&doc, &toggle(NodeRef::of(&first_item(&doc))));
         assert_eq!(text, "- [X] item\n");
+    }
+
+    #[test]
+    fn set_checkbox_writes_adds_and_removes_a_box() {
+        let set = |src: &str, state: Option<CheckboxState>| {
+            let doc = parse(src);
+            let op = Operation::SetCheckbox {
+                target: NodeRef::of(&first_item(&doc)),
+                state,
+            };
+            compile_write(&doc, &op).1
+        };
+        assert_eq!(
+            set("- [ ] item\n", Some(CheckboxState::Partial)),
+            "- [-] item\n"
+        );
+        assert_eq!(
+            set("- [-] item\n", Some(CheckboxState::Checked)),
+            "- [X] item\n"
+        );
+        assert_eq!(
+            set("- [X] item\n", Some(CheckboxState::Unchecked)),
+            "- [ ] item\n"
+        );
+        assert_eq!(
+            set("- item\n", Some(CheckboxState::Unchecked)),
+            "- [ ] item\n"
+        );
+        assert_eq!(set("1. [X] item\n", None), "1. item\n");
+        assert_eq!(set("- [ ] term :: text\n", None), "- term :: text\n");
+        assert_eq!(set("- item\n", None), "- item\n");
+        // The state it has already: nothing to write.
+        let doc = parse("- [X] item\n");
+        let op = Operation::SetCheckbox {
+            target: NodeRef::of(&first_item(&doc)),
+            state: Some(CheckboxState::Checked),
+        };
+        assert!(compile(&doc, &op).expect("compiles").is_empty());
+    }
+
+    #[test]
+    fn set_cookie_rewrites_its_value_and_its_shape() {
+        use crate::ast::StatisticsCookie;
+        let set = |src: &str, value: CookieValue| {
+            let doc = parse(src);
+            let cookie = doc
+                .root()
+                .descendants()
+                .find_map(StatisticsCookie::cast)
+                .expect("a cookie");
+            let op = Operation::SetCookie {
+                target: NodeRef::of(&cookie),
+                value,
+            };
+            compile_write(&doc, &op).1
+        };
+        let fraction = |done, total| CookieValue::Fraction {
+            done: Some(done),
+            total: Some(total),
+        };
+        assert_eq!(set("* Party [/]\n", fraction(2, 4)), "* Party [2/4]\n");
+        assert_eq!(
+            set("* Party [1/4] :x:\n", fraction(12, 40)),
+            "* Party [12/40] :x:\n"
+        );
+        assert_eq!(
+            set("* Party [1/4]\n", CookieValue::Percent { value: Some(25) }),
+            "* Party [25%]\n"
+        );
+        assert_eq!(
+            set("- [-] call [%]\n", fraction(1, 3)),
+            "- [-] call [1/3]\n"
+        );
+        assert_eq!(set("- call [2/3]\n", CookieValue::Empty), "- call [/]\n");
     }
 
     #[test]

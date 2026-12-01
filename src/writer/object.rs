@@ -1,7 +1,7 @@
-//! Links and checkboxes.
+//! Links, checkboxes and statistics cookies.
 
 use super::SynthesisError;
-use crate::ast::{CheckboxState, LinkShape};
+use crate::ast::{CheckboxState, CookieValue, LinkShape};
 use crate::escape_link_path;
 
 pub(crate) fn render_link(
@@ -44,6 +44,17 @@ pub(crate) fn render_checkbox(state: CheckboxState) -> String {
         CheckboxState::Unchecked => "[ ]".to_string(),
         CheckboxState::Checked => "[X]".to_string(),
         CheckboxState::Partial => "[-]".to_string(),
+    }
+}
+
+/// A statistics cookie as Org writes it: `[done/total]`, `[n%]`, or with a
+/// number left out (`[/]`, `[2/]`, `[%]`).
+pub(crate) fn render_cookie(value: CookieValue) -> String {
+    let n = |v: Option<u32>| v.map_or_default(|v| v.to_string());
+    match value {
+        CookieValue::Empty => "[/]".to_string(),
+        CookieValue::Fraction { done, total } => format!("[{}/{}]", n(done), n(total)),
+        CookieValue::Percent { value } => format!("[{}%]", n(value)),
     }
 }
 

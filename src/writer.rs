@@ -32,7 +32,8 @@ pub(crate) use heading::{
 };
 pub(crate) use markup::{contents_problem as markup_contents_problem, render as render_markup};
 pub(crate) use object::{
-    invalid_link_description, render_checkbox, render_link, render_link_description_insert,
+    invalid_link_description, render_checkbox, render_cookie, render_link,
+    render_link_description_insert,
 };
 pub(crate) use planning::{PlanningKeywordSpec, render_planning_line, render_planning_slot};
 pub(crate) use property::{NodePropertySpec, render_node_property, render_property_drawer};

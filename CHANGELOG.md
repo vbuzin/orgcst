@@ -61,6 +61,16 @@ is what Org does with a value, not its syntax.
 
 ### Added
 
+- `Operation::SetCheckbox { target, state }`: an item's box set to
+  unchecked, checked or partial, added where the item has none, or
+  removed with the space after it (`None`). What the box counts toward is
+  the caller's.
+- `Operation::SetCookie { target, value }`: a statistics cookie rewritten
+  with a `CookieValue`, its shape following the value (`[2/4]`, `[50%]`,
+  `[/]`).
+- `ObjectInput::StatisticsCookie { value }`: a statistics cookie written
+  where Org reads one, in a title or an item's text.
+
 - `Operation::InsertElement { at, element }`: an element written on a
   blank line, which it replaces, at that line's indentation, a blank line
   added before or after it only where it would otherwise not read back as

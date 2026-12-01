@@ -11,8 +11,8 @@
 
 use super::{assert_compile_apply, assert_envelope, compile};
 use crate::ast::{
-    AstNode, CheckboxState, HasParts, Heading, HeadingPart, Headline, InlineTask, Item, Keyword,
-    KeywordPart, Link, LinkShape, Outline, Task,
+    AstNode, CheckboxState, CookieValue, HasParts, Heading, HeadingPart, Headline, InlineTask,
+    Item, Keyword, KeywordPart, Link, LinkShape, Outline, Task,
 };
 use crate::tests::{Cfg, TAXONOMY};
 use crate::{
@@ -497,6 +497,30 @@ fn only_compiled_ranges_change_structure() {
 fn only_compiled_ranges_change_objects_and_text() {
     check("- item\n", |doc| toggle(NodeRef::of(&first_item(doc))));
     check("- [ ] item\n", |doc| toggle(NodeRef::of(&first_item(doc))));
+    for state in [
+        None,
+        Some(CheckboxState::Unchecked),
+        Some(CheckboxState::Partial),
+        Some(CheckboxState::Checked),
+    ] {
+        check("- item\n", |doc| Operation::SetCheckbox {
+            target: NodeRef::of(&first_item(doc)),
+            state,
+        });
+        check("- [X] term :: item\n", |doc| Operation::SetCheckbox {
+            target: NodeRef::of(&first_item(doc)),
+            state,
+        });
+    }
+    check("* Party [1/3]\n", |doc| Operation::SetCookie {
+        target: NodeRef::of(
+            &doc.root()
+                .descendants()
+                .find_map(crate::ast::StatisticsCookie::cast)
+                .expect("a cookie"),
+        ),
+        value: CookieValue::Percent { value: Some(50) },
+    });
     check("#+TITLE: hello\n", |doc| {
         set_keyword(NodeRef::of(&first_keyword(doc)), "world")
     });
@@ -577,6 +601,15 @@ fn only_compiled_ranges_change_taxonomy() {
         );
         for item in doc.map::<Item>() {
             check_compiled(&doc, &toggle(NodeRef::of(&item)));
+            for state in [None, Some(CheckboxState::Partial)] {
+                check_compiled(
+                    &doc,
+                    &Operation::SetCheckbox {
+                        target: NodeRef::of(&item),
+                        state,
+                    },
+                );
+            }
         }
         for keyword in doc.map::<Keyword>() {
             check_compiled(&doc, &set_keyword(NodeRef::of(&keyword), "x"));
