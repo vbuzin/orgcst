@@ -61,6 +61,31 @@ is what Org does with a value, not its syntax.
 
 ### Added
 
+- List items written as Org's list commands write a list
+  (`org-list-write-struct`): every operation below reads the outermost
+  list it touches, changes it, and writes it back with its bullets
+  following its first item, numbered from it or from a counter, each
+  sub-list indented under its parent's text, one space after each bullet
+  and an item's other lines moved with its text; only lines that change
+  are touched. Each is checked against what Org's own command writes, by
+  cases recorded from the pinned Org (`parity/lists`).
+  - `Operation::InsertItem { at, item }`: an item before or after one, or
+    as its first sub-item (`ItemDest`), from an `ItemInput` (a box, a
+    term, its text).
+  - `Operation::SplitItem { target, at, to, checkbox, tag }`: what
+    follows `at` in an item's first paragraph becomes a new item, after it
+    or as its first sub-item (`SplitTo`); its sub-items stay.
+  - `Operation::JoinItems { target }`: the item that follows joined to
+    it.
+  - `Operation::IndentItem` and `Operation::OutdentItem`, with
+    sub-items, as `org-indent-item-tree` and `org-outdent-item-tree`.
+  - `Operation::ConvertItemToText { target }`: an item's first line made
+    text where it was, its sub-items one level out.
+  - `Operation::ConvertToItems { range, bullet, checkbox }`: lines of a
+    paragraph made items, taken in by a list beside them.
+  - `Operation::SetListBullet { target, bullet }`: a list's bullet
+    (`BulletStyle`), refused where Org would not read it.
+
 - `Operation::SetCheckbox { target, state }`: an item's box set to
   unchecked, checked or partial, added where the item has none, or
   removed with the space after it (`None`). What the box counts toward is

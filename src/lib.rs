@@ -120,9 +120,10 @@ pub use document::Document;
 pub use edit::{Anchor, Bias, Edit, EditSet, EditSetError};
 pub use entities::{EntityDef, EntityForm, builtin_entities, entity_form};
 pub use operation::{
-    ClockInput, ElementDest, ElementInput, HeadingInput, Insertion, NodeRef, ObjectInput,
-    Operation, OperationError, PlanningPatch, PropertyEdit, SlotPatch, SubtreeDest, TableRowInput,
-    TimestampInput, WordEdit, apply_locating, compile, compile_all, payload_start, relevel_text,
+    BulletStyle, BulletTerminator, ClockInput, ElementDest, ElementInput, HeadingInput, Insertion,
+    ItemDest, ItemInput, NodeRef, ObjectInput, Operation, OperationError, PlanningPatch,
+    PropertyEdit, SlotPatch, SplitTo, SubtreeDest, TableRowInput, TimestampInput, WordEdit,
+    apply_locating, compile, compile_all, payload_start, relevel_text,
 };
 pub use parser::{
     DEFAULT_INLINE_TASK_MIN_LEVEL, DEFAULT_LINK_TYPES, DEFAULT_MAX_NESTING_DEPTH,

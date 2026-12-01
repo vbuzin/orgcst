@@ -13,6 +13,7 @@ mod element;
 mod field;
 mod headline;
 mod insert;
+mod items;
 mod locate;
 mod metadata;
 mod object;
@@ -26,6 +27,7 @@ mod envelope;
 pub use arrange::{ElementDest, Insertion};
 pub use element::{ElementInput, TableRowInput};
 pub use insert::ObjectInput;
+pub use items::{BulletStyle, BulletTerminator, ItemDest, ItemInput, SplitTo};
 pub use locate::{NodeRef, SubtreeDest, apply_locating, payload_start};
 pub use restructure::relevel_text;
 
@@ -355,6 +357,120 @@ pub enum Operation {
         target: NodeRef,
         /// What the cookie reads.
         value: CookieValue,
+    },
+    /// Write a new item at `at`. The item takes the bullet of the item it is
+    /// written beside, or of its parent when it starts a sub-list, and the
+    /// list it joins is written back as Org's list commands write a list
+    /// (`org-list-write-struct`): its bullets follow its first item and are
+    /// numbered from it or from a counter, each sub-list is indented under
+    /// its parent's text, one space follows each bullet, and an item's other
+    /// lines move with its text. Parent checkboxes and statistics cookies
+    /// are not updated.
+    ///
+    /// [`OperationError::NotAllowedHere`] when the result would not read
+    /// back as the items written; [`OperationError::InvalidText`] for a
+    /// term holding a line break.
+    InsertItem {
+        /// Where the item goes.
+        at: ItemDest,
+        /// What it holds.
+        item: ItemInput,
+    },
+    /// Split an item at `at`, an offset in its first paragraph's text: what
+    /// follows `at` in the paragraph becomes a new item with `checkbox` and
+    /// `tag`, written where `to` says. The item keeps its sub-items and
+    /// anything after its first paragraph. The list is written back as for
+    /// [`Self::InsertItem`].
+    ///
+    /// [`OperationError::InvalidOffset`] when `at` is not in the first
+    /// paragraph's text (before it, in the bullet, the box or the term);
+    /// [`OperationError::NotAllowedHere`] as for [`Self::InsertItem`].
+    SplitItem {
+        /// The item.
+        target: NodeRef,
+        /// Where it splits.
+        at: TextSize,
+        /// Where the rest goes.
+        to: SplitTo,
+        /// The new item's check box.
+        checkbox: Option<CheckboxState>,
+        /// The new item's term; `Some("")` writes an empty one.
+        tag: Option<String>,
+    },
+    /// Join the item that follows `target` in the document to it: that
+    /// item's text, its counter and box left out, is written at the end of
+    /// `target`'s last line before it, the blank lines between removed; its
+    /// other lines become `target`'s, and its sub-items keep their place,
+    /// at most one level under `target`. The list is written back as for
+    /// [`Self::InsertItem`].
+    ///
+    /// [`OperationError::NotAllowedHere`] when no item follows in the list,
+    /// or the line before it is not `target`'s own.
+    JoinItems {
+        /// The item joined into.
+        target: NodeRef,
+    },
+    /// Make an item, with its sub-items, the last sub-item of the item
+    /// before it, as `org-indent-item-tree` does. The list is written back
+    /// as for [`Self::InsertItem`].
+    ///
+    /// [`OperationError::NotAllowedHere`] for the first item of a list.
+    IndentItem {
+        /// The item.
+        target: NodeRef,
+    },
+    /// Move an item, with its sub-items, one level out, after its parent;
+    /// the items after it in its list become its sub-items, as
+    /// `org-outdent-item-tree` does. The list is written back as for
+    /// [`Self::InsertItem`].
+    ///
+    /// [`OperationError::NotAllowedHere`] for an item in a top-level list.
+    OutdentItem {
+        /// The item.
+        target: NodeRef,
+    },
+    /// Make an item's first line a line of text where the item was: in its
+    /// parent item, or between two lists for a top-level item. What follows
+    /// the bullet is kept as written; the item's other lines go with it,
+    /// and its sub-items move one level out, into the list after it. The
+    /// lists are written back as for [`Self::InsertItem`].
+    ///
+    /// [`OperationError::NotAllowedHere`] when the result would not read
+    /// back as the items left.
+    ConvertItemToText {
+        /// The item.
+        target: NodeRef,
+    },
+    /// Make the lines of a paragraph that `range` covers items with
+    /// `bullet` and `checkbox`, at the paragraph's indentation: in an item,
+    /// they become its sub-items. A list just before or after the
+    /// paragraph at the same indentation takes them in, and the list is
+    /// written back as for [`Self::InsertItem`], its own bullets kept. The
+    /// paragraph's other lines stay text.
+    ///
+    /// [`OperationError::InvalidOffset`] when `range` does not start a line
+    /// of one paragraph; [`OperationError::NotAllowedHere`] when the lines
+    /// would not read back as items.
+    ConvertToItems {
+        /// The lines, from the start of the first.
+        range: TextRange,
+        /// Their bullet.
+        bullet: BulletStyle,
+        /// Their check box.
+        checkbox: Option<CheckboxState>,
+    },
+    /// Give every item of a list `bullet`, numbered from its first item or
+    /// a counter, and write the list back as for [`Self::InsertItem`]. Its
+    /// sub-lists keep their bullets.
+    ///
+    /// [`OperationError::NotAllowedHere`] when the list would not read back
+    /// with that bullet: a star at column 0, a letter where alphabetical
+    /// bullets are not allowed, a number on a list whose items have terms.
+    SetListBullet {
+        /// The plain list.
+        target: NodeRef,
+        /// The bullet.
+        bullet: BulletStyle,
     },
     /// Replace the keyword value. An empty `value` removes it, leaving
     /// `#+KEY:\n`. Newlines are [`OperationError::InvalidKeyword`].
@@ -1081,6 +1197,28 @@ pub fn compile(doc: &Document, op: &Operation) -> Result<EditSet, OperationError
             object::compile_set_checkbox(doc, *target, *state)
         }
         Operation::SetCookie { target, value } => object::compile_set_cookie(doc, *target, *value),
+        Operation::InsertItem { at, item } => items::compile_insert_item(doc, *at, item),
+        Operation::SplitItem {
+            target,
+            at,
+            to,
+            checkbox,
+            tag,
+        } => items::compile_split_item(doc, *target, *at, *to, *checkbox, tag.as_deref()),
+        Operation::JoinItems { target } => items::compile_join_items(doc, *target),
+        Operation::IndentItem { target } => items::compile_indent_item(doc, *target),
+        Operation::OutdentItem { target } => items::compile_outdent_item(doc, *target),
+        Operation::ConvertItemToText { target } => {
+            items::compile_convert_item_to_text(doc, *target)
+        }
+        Operation::ConvertToItems {
+            range,
+            bullet,
+            checkbox,
+        } => items::compile_convert_to_items(doc, *range, *bullet, *checkbox),
+        Operation::SetListBullet { target, bullet } => {
+            items::compile_set_list_bullet(doc, *target, *bullet)
+        }
         Operation::SetKeyword { target, value } => object::compile_set_keyword(doc, *target, value),
         Operation::InsertKeyword { key, value } => object::compile_insert_keyword(doc, key, value),
         Operation::RemoveKeyword { target } => object::compile_remove_keyword(doc, *target),
@@ -1377,6 +1515,16 @@ fn planning_envelope_ranges(doc: &Document, target: NodeRef) -> Vec<TextRange> {
     allowed
 }
 
+/// The range of the outermost list holding `target`, an item or a list.
+#[cfg(test)]
+fn outermost_list_range(doc: &Document, target: NodeRef) -> TextRange {
+    let node = target.resolve(doc).expect("live item or list");
+    node.ancestors()
+        .filter(|n| n.kind() == OrgSyntaxKind::PLAIN_LIST)
+        .last()
+        .map_or(node.text_range(), |n| n.text_range())
+}
+
 /// Every edit must stay inside the operation's envelope, and empty-range
 /// inserts may only sit at the insert points the target's view names.
 #[cfg(test)]
@@ -1647,6 +1795,34 @@ pub(crate) fn assert_envelope(doc: &Document, op: &Operation, set: &EditSet) {
             let node = target.resolve(doc).expect("live element");
             let element = crate::ast::Element::cast(node).expect("an element");
             assert_edits_within(set, crate::ast::ElementView::full_range(&element));
+        }
+        Operation::InsertItem { at, .. } => {
+            let (items::ItemDest::Before(target)
+            | items::ItemDest::After(target)
+            | items::ItemDest::FirstChild(target)) = at;
+            assert_edits_within(set, outermost_list_range(doc, *target));
+        }
+        Operation::SplitItem { target, .. }
+        | Operation::JoinItems { target }
+        | Operation::IndentItem { target }
+        | Operation::OutdentItem { target }
+        | Operation::ConvertItemToText { target }
+        | Operation::SetListBullet { target, .. } => {
+            assert_edits_within(set, outermost_list_range(doc, *target));
+        }
+        Operation::ConvertToItems { range, .. } => {
+            // The paragraph's container: a list beside it may take the
+            // lines in and be written back.
+            let holder = doc
+                .root()
+                .descendants()
+                .filter(|n| {
+                    n.text_range().contains_range(*range)
+                        && crate::ast::Container::can_cast(n.kind())
+                })
+                .last()
+                .map_or(doc.root().text_range(), |n| n.text_range());
+            assert_edits_within(set, holder);
         }
         Operation::ReplaceText { range, .. } => {
             assert_edits_within(set, *range);
