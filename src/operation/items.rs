@@ -1478,11 +1478,16 @@ pub(super) fn compile_convert_to_items(
     let first = region
         .line_index(range.start())
         .ok_or(OperationError::InvalidOffset)?;
+    // A range reaching into the blank lines a paragraph owns ends with
+    // its text.
+    let end = paragraphs.last().map_or(range.end(), |p| {
+        range.end().min(super::element::content_end(doc, p))
+    });
     let last = region
-        .line_index(if range.is_empty() {
+        .line_index(if end <= range.start() {
             range.start()
         } else {
-            range.end() - TextSize::from(1)
+            end - TextSize::from(1)
         })
         .ok_or(OperationError::InvalidOffset)?;
     let mut converted = 0;
@@ -2117,6 +2122,18 @@ mod tests {
             checkbox: Some(CheckboxState::Unchecked),
         };
         assert_eq!(run(&doc, &op).unwrap(), "text\n1) [ ] more\n");
+    }
+
+    #[test]
+    fn a_paragraph_s_whole_range_becomes_items_its_blank_lines_kept() {
+        let src = "one\ntwo\n\nafter\n";
+        let doc = parse(src);
+        let op = Operation::ConvertToItems {
+            range: TextRange::new(TextSize::from(0), at(src, "after")),
+            bullet: BulletStyle::Number(BulletTerminator::Period),
+            checkbox: None,
+        };
+        assert_eq!(run(&doc, &op).unwrap(), "1. one\n2. two\n\nafter\n");
     }
 
     #[test]
