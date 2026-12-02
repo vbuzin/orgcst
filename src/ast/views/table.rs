@@ -127,6 +127,72 @@ impl CellFormula {
     }
 }
 
+/// Which way a column's text sits in its cells: the letter of an
+/// alignment cookie (`<l>`, `<c>`, `<r>`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ColumnAlign {
+    /// `l`: against the left pipe.
+    Left,
+    /// `c`: centred.
+    Center,
+    /// `r`: against the right pipe.
+    Right,
+}
+
+/// A cell that holds only a column's cookie: `<N>` a width in
+/// characters, `<l>`, `<c>` or `<r>` an alignment, or both, as `<r10>`.
+///
+/// Org reads it for the column the cell is in, wherever the cell is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ColumnCookie {
+    /// The alignment, when the cookie names one.
+    pub align: Option<ColumnAlign>,
+    /// The width, when the cookie names one.
+    pub width: Option<u32>,
+}
+
+impl ColumnCookie {
+    /// Read `text`, a cell's text without its padding, as a cookie: `<`,
+    /// an optional `l`, `c` or `r`, optional digits, `>`, naming at least
+    /// one of the two. `<>` is not a cookie: Org's column groups use it.
+    #[must_use]
+    pub fn read(text: &str) -> Option<Self> {
+        let inner = text.strip_prefix('<')?.strip_suffix('>')?;
+        let (align, digits) = match inner.as_bytes().first() {
+            Some(b'l') => (Some(ColumnAlign::Left), &inner[1..]),
+            Some(b'c') => (Some(ColumnAlign::Center), &inner[1..]),
+            Some(b'r') => (Some(ColumnAlign::Right), &inner[1..]),
+            _ => (None, inner),
+        };
+        if !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let width = if digits.is_empty() {
+            None
+        } else {
+            Some(digits.parse().ok()?)
+        };
+        (align.is_some() || width.is_some()).then_some(Self { align, width })
+    }
+
+    /// The cookie as Org writes it; `None` when it names neither an
+    /// alignment nor a width.
+    #[must_use]
+    pub fn written(self) -> Option<String> {
+        if self.align.is_none() && self.width.is_none() {
+            return None;
+        }
+        let letter = match self.align {
+            Some(ColumnAlign::Left) => "l",
+            Some(ColumnAlign::Center) => "c",
+            Some(ColumnAlign::Right) => "r",
+            None => "",
+        };
+        let width = self.width.map_or_else(String::new, |w| w.to_string());
+        Some(format!("<{letter}{width}>"))
+    }
+}
+
 impl Table {
     /// Always [`TableKind::Org`]; this crate does not parse table.el `+-`
     /// grids.
@@ -231,6 +297,21 @@ impl TableRow {
         child_views(self.syntax())
     }
 
+    /// Whether the row holds only column cookies: at least one, every
+    /// other cell empty. Org's export drops such a row.
+    #[must_use]
+    pub fn is_cookie_row(&self) -> bool {
+        let mut any = false;
+        for cell in self.cells() {
+            if cell.cookie().is_some() {
+                any = true;
+            } else if !cell.content_range().is_empty() {
+                return false;
+            }
+        }
+        any
+    }
+
     /// 0-based index among [`Table::rows`].
     ///
     /// # Panics
@@ -293,6 +374,17 @@ impl TableCell {
             offset,
             dest(self.syntax(), self.row().range().end()),
         )
+    }
+
+    /// The column cookie the cell holds, when it holds only one.
+    #[must_use]
+    pub fn cookie(&self) -> Option<ColumnCookie> {
+        let range = self.content_range();
+        let node = self.syntax();
+        let start = usize::from(range.start() - node.text_range().start());
+        let end = usize::from(range.end() - node.text_range().start());
+        let text = node.text().to_string();
+        ColumnCookie::read(text.get(start..end)?)
     }
 
     /// The leading `=` or `:=` of a formula cell. `None` otherwise, including

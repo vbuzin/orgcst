@@ -19,6 +19,7 @@ mod metadata;
 mod object;
 mod restructure;
 mod structure;
+mod tables;
 mod text;
 
 #[cfg(test)]
@@ -30,6 +31,7 @@ pub use insert::ObjectInput;
 pub use items::{BulletStyle, BulletTerminator, ItemDest, ItemInput, SplitTo};
 pub use locate::{NodeRef, SubtreeDest, apply_locating, payload_start};
 pub use restructure::relevel_text;
+pub use tables::{ColumnLayout, TableRowDest};
 
 use crate::ast::{
     CheckboxState, CookieValue, Delay, LinkShape, Repeater, TimestampPoint, TimestampShape,
@@ -515,6 +517,116 @@ pub enum Operation {
         target: NodeRef,
         /// The bullet.
         bullet: BulletStyle,
+    },
+    /// Write a new row of a table at `at`: a data row holding the given
+    /// cells and an empty one for each column it leaves out, or a rule row
+    /// of one part per column. It is written unpadded, `| a | b |`,
+    /// indented as the table's first row; the other rows are left as
+    /// written ([`Document::align_table`] pads them).
+    ///
+    /// [`OperationError::InvalidText`] for a cell holding a pipe or a line
+    /// break; what surrounds a cell's text is padding and is not written.
+    /// [`OperationError::NotAllowedHere`] when `at` names a row of another
+    /// table.
+    InsertTableRow {
+        /// Where the row goes.
+        at: TableRowDest,
+        /// What it holds.
+        row: TableRowInput,
+    },
+    /// Remove a table's row, data or rule, with its line.
+    ///
+    /// [`OperationError::NotAllowedHere`] for a table's only row: a table
+    /// is removed whole as an element.
+    DeleteTableRow {
+        /// The row.
+        target: NodeRef,
+    },
+    /// Move a table's row, its line as written, to `to`, a row of the same
+    /// table, as `org-table-move-row` moves one. Moving it beside itself is
+    /// an empty set.
+    ///
+    /// [`OperationError::NotAllowedHere`] when `to` names a row of another
+    /// table.
+    MoveTableRow {
+        /// The row.
+        target: NodeRef,
+        /// Where it goes.
+        to: TableRowDest,
+    },
+    /// Write a copy of a table's row, its line as written, at `to`, a row
+    /// of the same table.
+    ///
+    /// [`OperationError::NotAllowedHere`] as for [`Self::MoveTableRow`].
+    CloneTableRow {
+        /// The row.
+        target: NodeRef,
+        /// Where the copy goes.
+        to: TableRowDest,
+    },
+    /// Write a run of a table's rows in a new order: `rows` names every row
+    /// of a run that follows one another in the table, each once, in the
+    /// order they are written. Each row keeps its line as written; a sort
+    /// is the caller's order.
+    ///
+    /// [`OperationError::InvalidOrder`] when `rows` is empty, names a row
+    /// twice, rows of two tables, or rows that are not one run.
+    ReorderTableRows {
+        /// The rows, in their new order.
+        rows: Vec<NodeRef>,
+    },
+    /// Write an empty column into a table before its column `at`, or after
+    /// its last when `at` is the number of columns, as
+    /// `org-table-insert-column` writes one: every data row is written
+    /// with a cell for every column, and every rule row with one part more.
+    /// Rows are written as for [`Self::InsertTableRow`].
+    ///
+    /// [`OperationError::InvalidOffset`] when `at` is past the last column.
+    InsertTableColumn {
+        /// The table.
+        target: NodeRef,
+        /// The column it goes before.
+        at: usize,
+    },
+    /// Remove a table's column, the cells in it and a part of every rule
+    /// row. Rows are written as for [`Self::InsertTableColumn`].
+    ///
+    /// [`OperationError::InvalidOffset`] when there is no such column;
+    /// [`OperationError::NotAllowedHere`] for a table's only column: a
+    /// table is removed whole as an element.
+    DeleteTableColumn {
+        /// The table.
+        target: NodeRef,
+        /// The column, from 0.
+        column: usize,
+    },
+    /// Move a table's column so it becomes column `to`. Rows are written as
+    /// for [`Self::InsertTableColumn`]; moving a column to where it is is
+    /// an empty set.
+    ///
+    /// [`OperationError::InvalidOffset`] when either column does not exist.
+    MoveTableColumn {
+        /// The table.
+        target: NodeRef,
+        /// The column moved, from 0.
+        column: usize,
+        /// Where it goes, from 0, counted with it taken out.
+        to: usize,
+    },
+    /// Set the text of a data row's cell in `column`, adding empty cells to
+    /// reach it in a short row. The row is written as for
+    /// [`Self::InsertTableRow`]; writing the text a cell holds is an empty
+    /// set. A column's cookie (`<10>`, `<r>`) is a cell's text like any
+    /// other ([`crate::ColumnCookie::written`]).
+    ///
+    /// [`OperationError::InvalidText`] as for [`Self::InsertTableRow`].
+    SetTableCell {
+        /// The data row.
+        target: NodeRef,
+        /// The column, from 0.
+        column: usize,
+        /// The cell's text.
+        text: String,
     },
     /// Replace the keyword value. An empty `value` removes it, leaving
     /// `#+KEY:\n`. Newlines are [`OperationError::InvalidKeyword`].
@@ -1266,6 +1378,25 @@ pub fn compile(doc: &Document, op: &Operation) -> Result<EditSet, OperationError
         Operation::SetListBullet { target, bullet } => {
             items::compile_set_list_bullet(doc, *target, *bullet)
         }
+        Operation::InsertTableRow { at, row } => tables::compile_insert_row(doc, *at, row),
+        Operation::DeleteTableRow { target } => tables::compile_delete_row(doc, *target),
+        Operation::MoveTableRow { target, to } => tables::compile_move_row(doc, *target, *to),
+        Operation::CloneTableRow { target, to } => tables::compile_clone_row(doc, *target, *to),
+        Operation::ReorderTableRows { rows } => tables::compile_reorder_rows(doc, rows),
+        Operation::InsertTableColumn { target, at } => {
+            tables::compile_insert_column(doc, *target, *at)
+        }
+        Operation::DeleteTableColumn { target, column } => {
+            tables::compile_delete_column(doc, *target, *column)
+        }
+        Operation::MoveTableColumn { target, column, to } => {
+            tables::compile_move_column(doc, *target, *column, *to)
+        }
+        Operation::SetTableCell {
+            target,
+            column,
+            text,
+        } => tables::compile_set_cell(doc, *target, *column, text),
         Operation::SetKeyword { target, value } => object::compile_set_keyword(doc, *target, value),
         Operation::InsertKeyword { key, value } => object::compile_insert_keyword(doc, key, value),
         Operation::RemoveKeyword { target } => object::compile_remove_keyword(doc, *target),
@@ -1572,6 +1703,30 @@ fn outermost_list_range(doc: &Document, target: NodeRef) -> TextRange {
         .map_or(node.text_range(), |n| n.text_range())
 }
 
+/// The rows of the table holding `target`, a table or one of its rows:
+/// what a table operation may write.
+#[cfg(test)]
+fn table_rows_range(doc: &Document, target: NodeRef) -> TextRange {
+    let node = target.resolve(doc).expect("live table or row");
+    let table = node
+        .ancestors()
+        .find(|n| n.kind() == OrgSyntaxKind::TABLE)
+        .expect("a table");
+    let rows: Vec<_> = table
+        .children()
+        .filter(|n| {
+            matches!(
+                n.kind(),
+                OrgSyntaxKind::TABLE_ROW | OrgSyntaxKind::TABLE_RULE_ROW
+            )
+        })
+        .collect();
+    TextRange::new(
+        rows.first().expect("a row").text_range().start(),
+        rows.last().expect("a row").text_range().end(),
+    )
+}
+
 /// Every edit must stay inside the operation's envelope, and empty-range
 /// inserts may only sit at the insert points the target's view names.
 #[cfg(test)]
@@ -1859,6 +2014,21 @@ pub(crate) fn assert_envelope(doc: &Document, op: &Operation, set: &EditSet) {
         | Operation::DeleteItem { target }
         | Operation::SetListBullet { target, .. } => {
             assert_edits_within(set, outermost_list_range(doc, *target));
+        }
+        Operation::InsertTableRow { at, .. } => {
+            assert_edits_within(set, table_rows_range(doc, at.row()));
+        }
+        Operation::DeleteTableRow { target }
+        | Operation::MoveTableRow { target, .. }
+        | Operation::CloneTableRow { target, .. }
+        | Operation::InsertTableColumn { target, .. }
+        | Operation::DeleteTableColumn { target, .. }
+        | Operation::MoveTableColumn { target, .. }
+        | Operation::SetTableCell { target, .. } => {
+            assert_edits_within(set, table_rows_range(doc, *target));
+        }
+        Operation::ReorderTableRows { rows } => {
+            assert_edits_within(set, table_rows_range(doc, rows[0]));
         }
         Operation::ConvertToItems { range, .. } => {
             // The paragraph's container: a list beside it may take the

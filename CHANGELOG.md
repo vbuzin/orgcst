@@ -61,6 +61,21 @@ is what Org does with a value, not its syntax.
 
 ### Added
 
+- Tables written as Org's table editor writes them. `InsertTableRow` (a
+  data row or a rule, at a `TableRowDest`), `DeleteTableRow`,
+  `MoveTableRow`, `CloneTableRow`, `ReorderTableRows` (a run of rows in a
+  new order, which a sort gives), `InsertTableColumn`,
+  `DeleteTableColumn`, `MoveTableColumn` and `SetTableCell` write the rows
+  they change as `| a | b |`, indented as the first row, and leave the
+  others as written. `Document::align_table` writes a table aligned as
+  `org-table-align` does, to the width and alignment of each column the
+  caller gives (`ColumnLayout`) by the caller's measure of a cell, only
+  the rows that change rewritten. `ColumnCookie` reads and writes a
+  column's cookie (`<10>`, `<r>`, `<c10>`), `TableCell::cookie` reads one
+  from a cell and `TableRow::is_cookie_row` names a row of only cookies.
+  Each is checked against what Org's own command leaves, recorded from the
+  pinned Org (parity/tables, `src/operation/tables/emacs.json`).
+
 - List items written as Org's list commands write a list
   (`org-list-write-struct`): every operation below reads the outermost
   list it touches, changes it, and writes it back with its bullets
