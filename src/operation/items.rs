@@ -1425,6 +1425,18 @@ pub(super) fn compile_convert_to_items(
     if line_start(doc, range.start()) != range.start() {
         return Err(OperationError::InvalidOffset);
     }
+    // The paragraphs the range reaches, the first and its siblings after
+    // it, as a region of lines `org-toggle-item` reads.
+    let mut paragraphs = vec![paragraph.clone()];
+    while let Some(next) = paragraphs.last().and_then(ElementView::next_element) {
+        if next.syntax().kind() != OrgSyntaxKind::PARAGRAPH
+            || next.syntax().text_range().start() >= range.end()
+        {
+            break;
+        }
+        paragraphs.push(next);
+    }
+    let starts: Vec<TextSize> = paragraphs.iter().map(|p| p.full_range().start()).collect();
     let in_item = paragraph.syntax().parent().and_then(Item::cast);
     let (mut region, owner_depth) = if let Some(item) = &in_item {
         let (region, index) = read_around(doc, item)?;
@@ -1449,8 +1461,9 @@ pub(super) fn compile_convert_to_items(
             {
                 run.push(Element::PlainList(prev));
             }
-            run.push(paragraph.clone());
-            if let Some(Element::PlainList(next)) = paragraph.next_element()
+            run.extend(paragraphs.iter().cloned());
+            if let Some(Element::PlainList(next)) =
+                paragraphs.last().and_then(ElementView::next_element)
                 && same_column(&next)
             {
                 run.push(Element::PlainList(next));
@@ -1482,7 +1495,7 @@ pub(super) fn compile_convert_to_items(
         let Kind::Body(b) = &e.kind else {
             return Err(OperationError::InvalidOffset);
         };
-        if b.owner != owner || b.element != Some(paragraph.full_range().start()) {
+        if b.owner != owner || !b.element.is_some_and(|e| starts.contains(&e)) {
             return Err(OperationError::InvalidOffset);
         }
         if b.blank {
@@ -1514,6 +1527,266 @@ pub(super) fn compile_convert_to_items(
     if converted == 0 {
         return Err(OperationError::InvalidOffset);
     }
+    region.compile(doc)
+}
+
+/// The item `to` names, in the same outermost list as `item`, and the
+/// depth an item written there takes.
+fn destination(
+    doc: &Document,
+    region: &Region,
+    item: &Item,
+    to: ItemDest,
+) -> Result<(usize, usize, ItemDest), OperationError> {
+    let (ItemDest::Before(target) | ItemDest::After(target) | ItemDest::FirstChild(target)) = to;
+    let dest = resolve_view::<Item>(doc, target, ITEM_KINDS)?;
+    if top_list(&dest).syntax() != top_list(item).syntax() {
+        return Err(refused());
+    }
+    let index = region.item_at(&dest).ok_or_else(refused)?;
+    let depth = match to {
+        ItemDest::FirstChild(_) => region.head(index).depth + 1,
+        ItemDest::Before(_) | ItemDest::After(_) => region.head(index).depth,
+    };
+    Ok((index, depth, to))
+}
+
+impl Region {
+    /// Where an item written at `to` (whose item is at `index`) goes among
+    /// the entries.
+    fn position(&self, index: usize, to: ItemDest) -> usize {
+        let depth = self.head(index).depth;
+        match to {
+            ItemDest::Before(_) => index,
+            ItemDest::After(_) => self.before_blanks(index, self.subtree_end(index)),
+            ItemDest::FirstChild(_) => {
+                let end = self.subtree_end(index);
+                (index + 1..end)
+                    .find(
+                        |&j| matches!(&self.entries[j].kind, Kind::Head(h) if h.depth == depth + 1),
+                    )
+                    .unwrap_or_else(|| self.before_blanks(index, end))
+            }
+        }
+    }
+
+    /// The id of the item whose sub-item the item at `index` is.
+    fn parent_id(&self, index: usize) -> Option<Id> {
+        let depth = self.head(index).depth;
+        (0..index).rev().find_map(|j| match &self.entries[j].kind {
+            Kind::Head(h) if h.depth + 1 == depth => Some(Some(h.id)),
+            Kind::Head(h) if h.depth < depth => Some(None),
+            _ => None,
+        })?
+    }
+
+    /// The parent and the bullet an item written at `to` (whose item is at
+    /// `index`) has there: the bullet of the item it is written beside, or
+    /// of the first sub-item it goes before.
+    fn joins(&self, index: usize, to: ItemDest) -> (Option<Id>, Option<String>) {
+        match to {
+            ItemDest::Before(_) | ItemDest::After(_) => {
+                (self.parent_id(index), Some(self.head(index).bullet.clone()))
+            }
+            ItemDest::FirstChild(_) => {
+                let at = self.position(index, to);
+                let bullet = match self.entries.get(at).map(|e| &e.kind) {
+                    Some(Kind::Head(h)) if h.depth == self.head(index).depth + 1 => {
+                        Some(h.bullet.clone())
+                    }
+                    _ => None,
+                };
+                (Some(self.head(index).id), bullet)
+            }
+        }
+    }
+
+    /// The index of the item before or after the item at `index` in its
+    /// list.
+    fn sibling(&self, index: usize, after: bool) -> Option<usize> {
+        let depth = self.head(index).depth;
+        let found = if after {
+            (self.subtree_end(index)..self.entries.len())
+                .find(|&j| matches!(&self.entries[j].kind, Kind::Head(h) if h.depth <= depth))
+        } else {
+            (0..index)
+                .rev()
+                .find(|&j| matches!(&self.entries[j].kind, Kind::Head(h) if h.depth <= depth))
+        }?;
+        // A line of the parent's text between them ends the list.
+        let (from, to) = if after {
+            (index, found)
+        } else {
+            (found, index)
+        };
+        let parent = self.parent_id(index);
+        let broken = self.entries[from..to]
+            .iter()
+            .any(|e| matches!(&e.kind, Kind::Body(b) if !b.blank && b.owner == parent));
+        (self.head(found).depth == depth && !broken).then_some(found)
+    }
+
+    /// The entries of the item at `index` and its sub-items, without the
+    /// blank lines that end them, which stay where they are, as
+    /// `org-list-swap-items` leaves them.
+    fn chunk(&self, index: usize) -> std::ops::Range<usize> {
+        index..self.before_blanks(index, self.subtree_end(index))
+    }
+}
+
+pub(super) fn compile_move_item(
+    doc: &Document,
+    target: NodeRef,
+    to: ItemDest,
+) -> Result<EditSet, OperationError> {
+    let item = resolve_view::<Item>(doc, target, ITEM_KINDS)?;
+    let (mut region, index) = read_around(doc, &item)?;
+    let (dest, depth, to) = destination(doc, &region, &item, to)?;
+    let chunk = region.chunk(index);
+    // Never into itself.
+    if (index..region.subtree_end(index)).contains(&dest) {
+        return Err(refused());
+    }
+    let head = region.head(index).clone();
+    let (parent, bullet) = region.joins(dest, to);
+    let same_list = parent == region.parent_id(index) && depth == head.depth;
+    // A swap with the sibling next to it keeps the lines between them
+    // where they are, as `org-move-item-up` and `-down` write it.
+    let sibling_before = matches!(to, ItemDest::Before(_))
+        && same_list
+        && region.sibling(index, false) == Some(dest);
+    let sibling_after =
+        matches!(to, ItemDest::After(_)) && same_list && region.sibling(index, true) == Some(dest);
+    if sibling_before || sibling_after {
+        let (first, second) = if sibling_before {
+            (region.chunk(dest), chunk)
+        } else {
+            (chunk, region.chunk(dest))
+        };
+        let a: Vec<Entry> = region.entries[first.clone()].to_vec();
+        let between: Vec<Entry> = region.entries[first.end..second.start].to_vec();
+        let b: Vec<Entry> = region.entries[second.clone()].to_vec();
+        let swapped: Vec<Entry> = b.into_iter().chain(between).chain(a).collect();
+        region.entries.splice(first.start..second.end, swapped);
+        return region.compile(doc);
+    }
+    let mut moved: Vec<Entry> = region.entries.drain(chunk.clone()).collect();
+    let delta = depth.cast_signed() - head.depth.cast_signed();
+    for e in &mut moved {
+        if let Kind::Head(h) = &mut e.kind {
+            h.depth = h.depth.saturating_add_signed(delta);
+        }
+    }
+    if !same_list
+        && let Some(bullet) = bullet
+        && let Some(Entry {
+            kind: Kind::Head(h),
+            ..
+        }) = moved.first_mut()
+    {
+        h.bullet = bullet;
+    }
+    let dest = if dest > index {
+        dest - (chunk.end - chunk.start)
+    } else {
+        dest
+    };
+    let at = region.position(dest, to);
+    region.entries.splice(at..at, moved);
+    region.compile(doc)
+}
+
+pub(super) fn compile_clone_item(
+    doc: &Document,
+    target: NodeRef,
+    to: ItemDest,
+) -> Result<EditSet, OperationError> {
+    let item = resolve_view::<Item>(doc, target, ITEM_KINDS)?;
+    let (mut region, index) = read_around(doc, &item)?;
+    let (dest, depth, to) = destination(doc, &region, &item, to)?;
+    if (index + 1..region.subtree_end(index)).contains(&dest) {
+        return Err(refused());
+    }
+    let head = region.head(index).clone();
+    let (parent, bullet) = region.joins(dest, to);
+    let same_list = parent == region.parent_id(index) && depth == head.depth;
+    let delta = depth.cast_signed() - head.depth.cast_signed();
+    // New ids for the copy, each line keeping where it sat under its item.
+    let chunk = region.chunk(index);
+    let mut ids: Vec<(Id, Id)> = Vec::new();
+    let mut copy: Vec<Entry> = Vec::new();
+    let original: Vec<Entry> = region.entries[chunk].to_vec();
+    for e in original {
+        match e.kind {
+            Kind::Head(mut h) => {
+                let id = region.new_id();
+                ids.push((h.id, id));
+                let text = region
+                    .old_text
+                    .iter()
+                    .find(|(i, _)| *i == h.id)
+                    .map(|(_, c)| *c);
+                if let Some(c) = text {
+                    region.old_text.push((id, c));
+                }
+                h.id = id;
+                h.depth = h.depth.saturating_add_signed(delta);
+                h.old = None;
+                copy.push(Entry {
+                    kind: Kind::Head(h),
+                    src: None,
+                });
+            }
+            Kind::Body(mut b) => {
+                let owner = b
+                    .owner
+                    .map(|o| ids.iter().find(|(old, _)| *old == o).map_or(o, |(_, n)| *n));
+                b.owner = owner;
+                b.old = b.old.map(|mut old| {
+                    old.owner = owner;
+                    old
+                });
+                copy.push(Entry {
+                    kind: Kind::Body(b),
+                    src: None,
+                });
+            }
+        }
+    }
+    if !same_list
+        && let Some(bullet) = bullet
+        && let Some(Entry {
+            kind: Kind::Head(h),
+            ..
+        }) = copy.first_mut()
+    {
+        h.bullet = bullet;
+    }
+    let at = region.position(dest, to);
+    region.entries.splice(at..at, copy);
+    region.compile(doc)
+}
+
+pub(super) fn compile_delete_item(
+    doc: &Document,
+    target: NodeRef,
+) -> Result<EditSet, OperationError> {
+    let item = resolve_view::<Item>(doc, target, ITEM_KINDS)?;
+    let (mut region, index) = read_around(doc, &item)?;
+    let end = region.subtree_end(index);
+    // The blank lines after it go with it while something follows in the
+    // region, so the items around it keep their spacing; after the last,
+    // the blank lines before it go, so no gap is left at the list's end.
+    let range = if end < region.entries.len() {
+        index..end
+    } else {
+        let mut start = index;
+        while start > 0 && matches!(&region.entries[start - 1].kind, Kind::Body(b) if b.blank) {
+            start -= 1;
+        }
+        start..region.before_blanks(index, end)
+    };
+    region.entries.drain(range);
     region.compile(doc)
 }
 
@@ -1997,6 +2270,119 @@ mod tests {
     }
 
     /// The text a case leaves in Emacs, from `items/emacs.json`.
+    fn moved(src: &str, what: &str, to: fn(NodeRef) -> ItemDest, dest: &str) -> String {
+        let doc = parse(src);
+        let op = Operation::MoveItem {
+            target: item(&doc, what),
+            to: to(item(&doc, dest)),
+        };
+        run(&doc, &op).unwrap_or_else(|e| format!("error: {e}"))
+    }
+
+    #[test]
+    fn an_item_swaps_with_its_sibling_and_takes_its_sub_items() {
+        assert_eq!(moved("- a\n- b\n", "a", ItemDest::After, "b"), "- b\n- a\n");
+        assert_eq!(
+            moved("- a\n- b\n  - c\n", "b", ItemDest::Before, "a"),
+            "- b\n  - c\n- a\n"
+        );
+        assert_eq!(
+            moved("1. a\n2. b\n3. c\n", "a", ItemDest::After, "b"),
+            "1. b\n2. a\n3. c\n"
+        );
+        // The lines between them stay where they are.
+        assert_eq!(
+            moved("- a\n\n- b\n", "b", ItemDest::Before, "a"),
+            "- b\n\n- a\n"
+        );
+        assert_eq!(
+            moved("- a\n  more\n- b\n", "a", ItemDest::After, "b"),
+            "- b\n- a\n  more\n"
+        );
+    }
+
+    #[test]
+    fn an_item_moved_to_another_level_takes_its_bullet() {
+        assert_eq!(
+            moved("- a\n- b\n  - c\n- d\n", "d", ItemDest::FirstChild, "b"),
+            "- a\n- b\n  - d\n  - c\n"
+        );
+        assert_eq!(
+            moved("- a\n  1. x\n- b\n", "b", ItemDest::After, "x"),
+            "- a\n  1. x\n  2. b\n"
+        );
+        assert_eq!(
+            moved("- a\n  - b\n- c\n", "b", ItemDest::After, "a"),
+            "- a\n- b\n- c\n"
+        );
+        assert_eq!(
+            moved("1. a\n   - x\n     more\n2. b\n", "x", ItemDest::After, "b"),
+            "1. a\n2. b\n3. x\n   more\n"
+        );
+        // A box stays.
+        assert_eq!(
+            moved("- [ ] a\n- b\n  - c\n", "a", ItemDest::After, "c"),
+            "- b\n  - c\n  - [ ] a\n"
+        );
+    }
+
+    #[test]
+    fn an_item_never_moves_into_itself_or_another_list() {
+        assert!(moved("- a\n  - b\n", "a", ItemDest::FirstChild, "b").starts_with("error"));
+        assert!(moved("- a\n  - b\n", "a", ItemDest::After, "b").starts_with("error"));
+        assert!(moved("- a\n\ntext\n\n- b\n", "a", ItemDest::Before, "b").starts_with("error"));
+    }
+
+    #[test]
+    fn a_copy_keeps_its_sub_items_and_lines() {
+        let cloned = |src: &str, what: &str, to: fn(NodeRef) -> ItemDest, dest: &str| {
+            let doc = parse(src);
+            let op = Operation::CloneItem {
+                target: item(&doc, what),
+                to: to(item(&doc, dest)),
+            };
+            run(&doc, &op).unwrap_or_else(|e| format!("error: {e}"))
+        };
+        assert_eq!(
+            cloned("- a\n  - b\n- c\n", "a", ItemDest::After, "a"),
+            "- a\n  - b\n- a\n  - b\n- c\n"
+        );
+        assert_eq!(
+            cloned("1. a\n   more\n", "a", ItemDest::After, "a"),
+            "1. a\n   more\n2. a\n   more\n"
+        );
+        assert_eq!(
+            cloned("- a\n  1. x\n", "x", ItemDest::After, "a"),
+            "- a\n  1. x\n- x\n"
+        );
+        assert_eq!(
+            cloned(
+                "- a\n  - b\n    #+begin_src sh\n    echo\n    #+end_src\n",
+                "b",
+                ItemDest::After,
+                "b"
+            ),
+            "- a\n  - b\n    #+begin_src sh\n    echo\n    #+end_src\n  - b\n    #+begin_src sh\n    echo\n    #+end_src\n"
+        );
+    }
+
+    #[test]
+    fn a_removed_item_takes_its_sub_items_and_closes_up() {
+        let deleted = |src: &str, what: &str| {
+            let doc = parse(src);
+            let op = Operation::DeleteItem {
+                target: item(&doc, what),
+            };
+            run(&doc, &op).unwrap_or_else(|e| format!("error: {e}"))
+        };
+        assert_eq!(deleted("1. a\n2. b\n3. c\n", "b"), "1. a\n2. c\n");
+        assert_eq!(deleted("- a\n\n- b\n\n- c\n", "b"), "- a\n\n- c\n");
+        assert_eq!(deleted("- a\n\n- b\n\nText\n", "b"), "- a\n\nText\n");
+        assert_eq!(deleted("- a\n  - b\n- c\n", "b"), "- a\n- c\n");
+        assert_eq!(deleted("- a\n  - b\n- c\n", "a"), "- c\n");
+        assert_eq!(deleted("Text\n\n- a\n\nMore\n", "a"), "Text\n\n\nMore\n");
+    }
+
     fn emacs(case: &str) -> String {
         let json = include_str!("items/emacs.json");
         let key = format!("\"{case}\":\"");
@@ -2036,9 +2422,42 @@ mod tests {
 
     type Case = fn(&Document, TextSize) -> Operation;
 
+    fn to_the_end(d: &Document, p: TextSize) -> Operation {
+        Operation::ConvertToItems {
+            range: TextRange::new(p, d.root().text_range().end()),
+            bullet: BulletStyle::Hyphen,
+            checkbox: None,
+        }
+    }
+    fn sibling(d: &Document, p: TextSize, next: bool) -> (NodeRef, NodeRef) {
+        let i = Item::cast(item_at(d, p).resolve(d).expect("live")).expect("an item");
+        let s = if next {
+            i.next_sibling()
+        } else {
+            i.prev_sibling()
+        }
+        .expect("a sibling");
+        (NodeRef::of(&i), NodeRef::of(&s))
+    }
+    fn move_down(d: &Document, p: TextSize) -> Operation {
+        let (target, next) = sibling(d, p, true);
+        Operation::MoveItem {
+            target,
+            to: ItemDest::After(next),
+        }
+    }
+    fn move_up(d: &Document, p: TextSize) -> Operation {
+        let (target, prev) = sibling(d, p, false);
+        Operation::MoveItem {
+            target,
+            to: ItemDest::Before(prev),
+        }
+    }
+
     /// Each operation writes what Org's own command writes there, as
     /// `parity/lists/regen.sh` recorded it from the pinned Org.
     #[test]
+    #[allow(clippy::too_many_lines)] // one row per case recorded from Org
     fn org_writes_the_same() {
         let cases: &[(&str, &str, Case)] = &[
             ("insert-after", "1. a|\n2. b\n", |d, p| {
@@ -2126,6 +2545,15 @@ mod tests {
                 at: ItemDest::Before(item_at(d, p)),
                 item: ItemInput::default(),
             }),
+            ("move-down", "- |a\n- b\n", move_down),
+            ("move-up-sub", "- a\n- |b\n  - c\n", move_up),
+            ("move-numbered", "1. |a\n2. b\n3. c\n", move_down),
+            ("move-blank", "- a\n\n- |b\n", move_up),
+            ("move-lines", "- |a\n  more\n- b\n", move_down),
+            ("move-nested", "- a\n  - b\n  - |c\n- d\n", move_up),
+            ("move-counter", "1. [@3] |a\n2. b\n", move_down),
+            ("toggle-region", "|a\n\nb\nc\n", to_the_end),
+            ("toggle-region-list", "- x\n|a\nb\n", to_the_end),
         ];
         for (case, text, op) in cases {
             let (doc, p) = point(text);
@@ -2177,11 +2605,23 @@ mod tests {
                     Operation::IndentItem { target: r },
                     Operation::OutdentItem { target: r },
                     Operation::ConvertItemToText { target: r },
+                    Operation::DeleteItem { target: r },
                     Operation::SetListBullet {
                         target: NodeRef::of(&i.list()),
                         bullet: BulletStyle::Number(BulletTerminator::Period),
                     },
                 ];
+                for other in &items {
+                    let o = NodeRef::of(other);
+                    for to in [
+                        ItemDest::Before(o),
+                        ItemDest::After(o),
+                        ItemDest::FirstChild(o),
+                    ] {
+                        ops.push(Operation::MoveItem { target: r, to });
+                        ops.push(Operation::CloneItem { target: r, to });
+                    }
+                }
                 for to in [SplitTo::After, SplitTo::FirstChild] {
                     ops.push(Operation::SplitItem {
                         target: r,

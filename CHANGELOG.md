@@ -85,6 +85,14 @@ is what Org does with a value, not its syntax.
     paragraph made items, taken in by a list beside them.
   - `Operation::SetListBullet { target, bullet }`: a list's bullet
     (`BulletStyle`), refused where Org would not read it.
+  - `Operation::MoveItem { target, to }`: an item with its sub-items
+    moved within its outermost list to an `ItemDest`, swapped with the
+    item next to it as `org-move-item-up` and `-down` write it, taking the
+    bullet of the list it joins otherwise.
+  - `Operation::CloneItem { target, to }`: a copy of an item with its
+    sub-items written at an `ItemDest`.
+  - `Operation::DeleteItem { target }`: an item with its sub-items
+    removed.
 
 - `Operation::SetCheckbox { target, state }`: an item's box set to
   unchecked, checked or partial, added where the item has none, or

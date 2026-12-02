@@ -441,16 +441,60 @@ pub enum Operation {
         /// The item.
         target: NodeRef,
     },
-    /// Make the lines of a paragraph that `range` covers items with
-    /// `bullet` and `checkbox`, at the paragraph's indentation: in an item,
-    /// they become its sub-items. A list just before or after the
-    /// paragraph at the same indentation takes them in, and the list is
-    /// written back as for [`Self::InsertItem`], its own bullets kept. The
-    /// paragraph's other lines stay text.
+    /// Move an item, with its sub-items, to `to`, an item of the same
+    /// outermost list: before it, after it and its sub-items, or as its
+    /// first sub-item, at that item's depth or one deeper. Swapped with the
+    /// item next to it in its list, the lines between them stay where they
+    /// are, as `org-move-item-up` and `-down` write it; moved into another
+    /// list or level, it takes the bullet of the item it goes beside or
+    /// before. The blank lines that end it stay where they were. The list
+    /// is written back as for [`Self::InsertItem`].
+    ///
+    /// [`OperationError::NotAllowedHere`] when `to` is in another list, in
+    /// the item itself, or the result would not read back as the items
+    /// moved.
+    MoveItem {
+        /// The item.
+        target: NodeRef,
+        /// Where it goes.
+        to: ItemDest,
+    },
+    /// Write a copy of an item, with its sub-items, at `to`, an item of the
+    /// same outermost list, as [`Self::MoveItem`] places it. Each line of
+    /// the copy sits under its item's text as it did in the original. The
+    /// list is written back as for [`Self::InsertItem`].
+    ///
+    /// [`OperationError::NotAllowedHere`] as for [`Self::MoveItem`].
+    CloneItem {
+        /// The item.
+        target: NodeRef,
+        /// Where the copy goes.
+        to: ItemDest,
+    },
+    /// Remove an item with its sub-items. The blank lines after it go with
+    /// it, or, for the last item of its list, the blank lines before it.
+    /// The list is written back as for [`Self::InsertItem`]; removing the
+    /// only item of a list removes the list's lines.
+    ///
+    /// [`OperationError::NotAllowedHere`] when the result would not read
+    /// back as the items left.
+    DeleteItem {
+        /// The item.
+        target: NodeRef,
+    },
+    /// Make the lines that `range` covers items with `bullet` and
+    /// `checkbox`, at their paragraph's indentation, as `org-toggle-item`
+    /// makes a region of text items: the lines of a paragraph, or of a run
+    /// of sibling paragraphs, blank lines between them kept. In an item,
+    /// they become its sub-items. A list just before or after them at the
+    /// same indentation takes them in, and the list is written back as for
+    /// [`Self::InsertItem`], its own bullets kept. A paragraph's other
+    /// lines stay text.
     ///
     /// [`OperationError::InvalidOffset`] when `range` does not start a line
-    /// of one paragraph; [`OperationError::NotAllowedHere`] when the lines
-    /// would not read back as items.
+    /// of a paragraph, or reaches past the paragraphs after it into another
+    /// element; [`OperationError::NotAllowedHere`] when the lines would not
+    /// read back as items.
     ConvertToItems {
         /// The lines, from the start of the first.
         range: TextRange,
@@ -1206,6 +1250,9 @@ pub fn compile(doc: &Document, op: &Operation) -> Result<EditSet, OperationError
             tag,
         } => items::compile_split_item(doc, *target, *at, *to, *checkbox, tag.as_deref()),
         Operation::JoinItems { target } => items::compile_join_items(doc, *target),
+        Operation::MoveItem { target, to } => items::compile_move_item(doc, *target, *to),
+        Operation::CloneItem { target, to } => items::compile_clone_item(doc, *target, *to),
+        Operation::DeleteItem { target } => items::compile_delete_item(doc, *target),
         Operation::IndentItem { target } => items::compile_indent_item(doc, *target),
         Operation::OutdentItem { target } => items::compile_outdent_item(doc, *target),
         Operation::ConvertItemToText { target } => {
@@ -1807,6 +1854,9 @@ pub(crate) fn assert_envelope(doc: &Document, op: &Operation, set: &EditSet) {
         | Operation::IndentItem { target }
         | Operation::OutdentItem { target }
         | Operation::ConvertItemToText { target }
+        | Operation::MoveItem { target, .. }
+        | Operation::CloneItem { target, .. }
+        | Operation::DeleteItem { target }
         | Operation::SetListBullet { target, .. } => {
             assert_edits_within(set, outermost_list_range(doc, *target));
         }
