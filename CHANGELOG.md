@@ -7,6 +7,8 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-03
+
 ### Removed
 
 What fails the scope test (ARCHITECTURE.md, "What the crate covers"): it
@@ -75,6 +77,12 @@ is what Org does with a value, not its syntax.
   from a cell and `TableRow::is_cookie_row` names a row of only cookies.
   Each is checked against what Org's own command leaves, recorded from the
   pinned Org (parity/tables, `src/operation/tables/emacs.json`).
+- `escape_cell`: the text a table cell holds that Org reads as the given
+  text, each vertical bar written as the entity `\vert{}`, whose braces
+  end its name whatever follows.
+- `TableRowInput::Line`: a row as a line of text gives it, its spaces at
+  the ends left out and its leading `|` written when it has none, as
+  `org-capture-place-table-line` writes a template.
 
 - List items written as Org's list commands write a list
   (`org-list-write-struct`): every operation below reads the outermost
@@ -427,7 +435,8 @@ First public release.
 - Typed `Operation`s that compile to an `EditSet`.
 - `PortableDocument` for moving a snapshot across threads.
 
-[Unreleased]: https://github.com/vbuzin/orgcst/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/vbuzin/orgcst/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/vbuzin/orgcst/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/vbuzin/orgcst/compare/v0.1.4...v0.2.0
 [0.1.4]: https://github.com/vbuzin/orgcst/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/vbuzin/orgcst/compare/v0.1.2...v0.1.3

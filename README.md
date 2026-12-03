@@ -42,7 +42,7 @@ them.
 
 ```toml
 [dependencies]
-orgcst = "0.2"
+orgcst = "0.3"
 ```
 
 Parse, then query through typed views:
