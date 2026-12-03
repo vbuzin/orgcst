@@ -17,6 +17,8 @@
 //! row. A rule row is opaque and has no cells. [`Table`] does not implement
 //! `HasParts` or `HasElements`.
 
+use std::borrow::Cow;
+
 use super::keyword::Keyword;
 use crate::TextRange;
 use crate::TextSize;
@@ -416,8 +418,61 @@ fn row_run(table: &crate::SyntaxNode) -> TextRange {
     TextRange::new(first.range().start(), end)
 }
 
+/// The text a table cell holds that Org reads as `text`: each vertical
+/// bar, which would end the cell, written as the entity `\vert{}`
+/// (`org-entities`), its `{}` ending the entity's name whatever is written
+/// after it later. Line breaks are left as they are: a cell is one line,
+/// and what stands in for one is the caller's.
+///
+/// Every `|` of `text` is read back as one `\vert` entity, and nothing
+/// else in it changes.
+#[must_use]
+pub fn escape_cell(text: &str) -> Cow<'_, str> {
+    if text.contains('|') {
+        Cow::Owned(text.replace('|', "\\vert{}"))
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    /// A bar in a cell's text is written as the entity Org reads as one,
+    /// whatever follows it now or later, and the row keeps its cells.
+    #[test]
+    fn escape_cell_writes_bars_as_entities() {
+        assert!(matches!(escape_cell("plain"), Cow::Borrowed("plain")));
+        for (text, written) in [
+            ("a | b", "a \\vert{} b"),
+            ("a|b", "a\\vert{}b"),
+            ("|", "\\vert{}"),
+            ("x|2", "x\\vert{}2"),
+            ("x|{}", "x\\vert{}{}"),
+            ("x|\u{e9}", "x\\vert{}\u{e9}"),
+            ("||", "\\vert{}\\vert{}"),
+        ] {
+            assert_eq!(escape_cell(text), written, "{text:?}");
+            let src = format!("| {written} | z |\n");
+            let (doc, t) = first_table(&src);
+            let row = t.rows().next().unwrap();
+            assert_eq!(row.cells().count(), 2, "{text:?} stays one cell");
+            let cell = row.cells().next().unwrap();
+            let entities: Vec<_> = cell
+                .syntax()
+                .descendants_with_tokens()
+                .filter(|e| e.kind() == OrgSyntaxKind::ENTITY)
+                .map(|e| e.to_string())
+                .collect();
+            assert_eq!(
+                entities.len(),
+                text.matches('|').count(),
+                "{text:?}: {entities:?} in {:?}",
+                source_slice(&doc, cell.content_range())
+            );
+            assert!(entities.iter().all(|e| e.starts_with("\\vert")));
+        }
+    }
+
     use super::*;
     use crate::ast::layout::first_token_of_kind;
     use crate::ast::{AstNode, Element, ElementView, Padding};

@@ -84,7 +84,7 @@ pub use property::{NodeProperty, PropertyDrawer, PropertyPart};
 pub use script::{ScriptPart, Subscript, Superscript};
 pub use table::{
     CellAddr, CellFormula, CellFormulaKind, ColumnAlign, ColumnCookie, Table, TableCell, TableKind,
-    TableRow,
+    TableRow, escape_cell,
 };
 pub use target::{RadioTarget, Target};
 pub use task::Task;
