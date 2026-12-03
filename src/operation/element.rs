@@ -102,6 +102,11 @@ pub enum TableRowInput {
     Cells(Vec<String>),
     /// A rule row.
     Rule,
+    /// A row as a line of text gives it, its spaces at the ends left out
+    /// and its leading `|` written when it has none, as
+    /// `org-capture-place-table-line` writes a template: `a | b |` is
+    /// written `| a | b |`. The line may not hold a line break.
+    Line(String),
 }
 
 impl Document {
@@ -410,6 +415,7 @@ fn render_table(rows: &[TableRowInput], indent: &str) -> Result<String, Operatio
                 out.push_str(&dashes.join("+"));
                 out.push('|');
             }
+            TableRowInput::Line(line) => out.push_str(&super::tables::table_line(line)?),
         }
         out.push('\n');
     }

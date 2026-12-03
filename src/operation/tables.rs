@@ -303,10 +303,26 @@ fn dest_index(doc: &Document, table: &Table, to: TableRowDest) -> Result<usize, 
     })
 }
 
-/// A new row's line: a data row holding at least `columns` cells.
+/// A row as `line` gives it: trimmed, its leading `|` written when it has
+/// none.
+pub(super) fn table_line(line: &str) -> Result<String, OperationError> {
+    if line.contains(['\n', '\r']) {
+        return Err(OperationError::InvalidText);
+    }
+    let line = line.trim();
+    Ok(if line.starts_with('|') {
+        line.to_owned()
+    } else {
+        format!("| {line}")
+    })
+}
+
+/// A new row's line: a data row holding at least `columns` cells, or a
+/// line as written.
 fn row_line(indent: &str, row: &TableRowInput, columns: usize) -> Result<String, OperationError> {
     Ok(match row {
         TableRowInput::Rule => plain_rule(indent, columns),
+        TableRowInput::Line(line) => format!("{indent}{}", table_line(line)?),
         TableRowInput::Cells(cells) => {
             let mut texts = cells
                 .iter()
@@ -521,6 +537,41 @@ pub(super) fn compile_set_cell(
 
 #[cfg(test)]
 mod tests {
+
+    /// A line given as a row is written as Org's capture writes a table
+    /// line: its leading pipe added when it has none, the rest as given.
+    #[test]
+    fn a_line_is_written_as_a_row_its_pipe_added() {
+        let src = "| a | b |\n|---+---|\n| 1 | 2 |\n";
+        let doc = crate::parse(src);
+        let table = doc
+            .root()
+            .descendants()
+            .find_map(Table::cast)
+            .expect("a table");
+        let last = NodeRef::of(&table.rows().last().expect("a row"));
+        for (line, written) in [
+            ("  x | y |", "| x | y |"),
+            ("| p | q |", "| p | q |"),
+            ("z", "| z"),
+        ] {
+            let set = doc
+                .compile(&super::super::Operation::InsertTableRow {
+                    at: TableRowDest::After(last),
+                    row: TableRowInput::Line(line.into()),
+                })
+                .expect("written");
+            assert_eq!(doc.apply(&set).source(), format!("{src}{written}\n"));
+        }
+        assert!(matches!(
+            doc.compile(&super::super::Operation::InsertTableRow {
+                at: TableRowDest::After(last),
+                row: TableRowInput::Line("a\nb".into()),
+            }),
+            Err(OperationError::InvalidText)
+        ));
+    }
+
     use super::*;
     use crate::operation::Operation;
     use crate::parse;
