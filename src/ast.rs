@@ -66,6 +66,7 @@ pub use views::{
 };
 pub(crate) use views::{escape_bare_code, holds_code};
 
+use crate::parser::grammar::forms::affiliated;
 use crate::syntax::{OrgSyntaxKind, SyntaxNode};
 use crate::{TextRange, TextSize};
 use std::fmt;
@@ -855,6 +856,15 @@ impl ElementView for Element {
 }
 
 impl Element {
+    /// Whether Org lets this element carry affiliated keywords
+    /// (`#+NAME:`, `#+CAPTION:`, `#+ATTR_<BACKEND>:` and the rest): every
+    /// element but a comment, a clock line, an inline task and a property
+    /// drawer, as `org-element-elements-no-affiliated` excludes them.
+    #[must_use]
+    pub fn accepts_affiliated(&self) -> bool {
+        affiliated::accepts_affiliated(self.syntax().kind())
+    }
+
     /// Where to write a new element before this one.
     ///
     /// The point is ahead of this element's affiliated keywords, so a caption

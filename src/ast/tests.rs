@@ -1328,3 +1328,20 @@ fn keyword_under_table_can_cast_true_cast_none() {
     assert!(Element::can_cast(kw.kind()));
     assert!(Element::cast(kw).is_none());
 }
+
+#[test]
+fn accepts_affiliated_follows_org_exclusions() {
+    let src = "para\n\n- item\n\n#+begin_quote\nq\n#+end_quote\n\n# a comment\n\n\
+               : fixed\n\n-----\n\nCLOCK: [2024-01-01 Mon 10:00]\n\n| a |\n";
+    let doc = parse(src);
+    let accepts: Vec<(OrgSyntaxKind, bool)> = doc
+        .elements()
+        .map(|e| (e.kind(), e.accepts_affiliated()))
+        .collect();
+    for (kind, takes) in &accepts {
+        let expected = !matches!(kind, OrgSyntaxKind::COMMENT | OrgSyntaxKind::CLOCK);
+        assert_eq!(*takes, expected, "{kind:?}");
+    }
+    assert!(accepts.iter().any(|(k, _)| *k == OrgSyntaxKind::COMMENT));
+    assert!(accepts.iter().any(|(k, _)| *k == OrgSyntaxKind::CLOCK));
+}

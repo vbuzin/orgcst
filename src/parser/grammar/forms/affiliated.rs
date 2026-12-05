@@ -45,9 +45,10 @@
 //! - `org-element--affiliated-re` -> [`is_affiliated_line`].
 //! - The orphan peek (blank / comment / clock / `^\*+ `) and the container
 //!   limit -> [`try_run`].
-//! - `org-element-elements-no-affiliated` -> [`accepts_affiliated`] (kept as
-//!   the documented org table and the I3 test oracle; the parse path never
-//!   needs it because the peek is line-shaped).
+//! - `org-element-elements-no-affiliated` -> [`accepts_affiliated`] (the
+//!   documented org table, the I3 test oracle and what
+//!   `Element::accepts_affiliated` answers; the parse path never needs it
+//!   because the peek is line-shaped).
 
 use crate::parser::grammar::forms::{clock, comment, heading, keyword};
 use crate::parser::{LineView, Parser};
@@ -303,8 +304,7 @@ pub(crate) fn parse(parser: &mut Parser, run: AffiliatedRun) {
 /// Inverse of `org-element-elements-no-affiliated` for kinds in our
 /// vocabulary (`org-data` is `DOCUMENT`). Not on the parse path - org's own
 /// peek is line-shaped, not kind-shaped - but it is the oracle for invariant
-/// I3.
-#[cfg(test)]
+/// I3 and what `Element::accepts_affiliated` answers.
 pub(crate) fn accepts_affiliated(kind: OrgSyntaxKind) -> bool {
     !matches!(
         kind,
