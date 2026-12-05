@@ -31,6 +31,7 @@ use crate::ast::{
     PartSpan, PresentPart, SplitPoint, split_span,
 };
 use crate::syntax::{OrgSyntaxKind, SyntaxNode, SyntaxToken};
+use crate::{BulletStyle, BulletTerminator};
 
 crate::ast_node!(
     /// A plain list: a run of items at one indentation.
@@ -109,6 +110,26 @@ impl Bullet {
     #[must_use]
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// The bullet's style: `-`, `+` or `*`, or a counter's form, a number
+    /// or a letter, with what ends it.
+    #[must_use]
+    pub fn style(&self) -> BulletStyle {
+        let t = self.text.as_str();
+        let end = if t.ends_with(')') {
+            BulletTerminator::Parenthesis
+        } else {
+            BulletTerminator::Period
+        };
+        match t.chars().next() {
+            Some('+') => BulletStyle::Plus,
+            Some('*') => BulletStyle::Asterisk,
+            Some(c) if self.is_ordered() && c.is_ascii_digit() => BulletStyle::Number(end),
+            Some(c) if self.is_ordered() && c.is_ascii_lowercase() => BulletStyle::LowerLetter(end),
+            Some(c) if self.is_ordered() && c.is_ascii_uppercase() => BulletStyle::UpperLetter(end),
+            _ => BulletStyle::Hyphen,
+        }
     }
 
     fn is_ordered(&self) -> bool {
@@ -504,6 +525,36 @@ mod tests {
         )
         .expect("cast");
         (doc, item)
+    }
+
+    #[test]
+    fn bullet_style_reads_every_form() {
+        use BulletTerminator::{Parenthesis, Period};
+        for (src, style) in [
+            ("- a\n", BulletStyle::Hyphen),
+            ("+ a\n", BulletStyle::Plus),
+            ("  * a\n", BulletStyle::Asterisk),
+            ("1. a\n", BulletStyle::Number(Period)),
+            ("7) a\n", BulletStyle::Number(Parenthesis)),
+        ] {
+            let (_, item) = first_item(src);
+            assert_eq!(item.bullet().style(), style, "{src:?}");
+        }
+        let config = ParseConfig::default().with_list_alphabetical(true);
+        for (src, style) in [
+            ("a. x\n", BulletStyle::LowerLetter(Period)),
+            ("B) x\n", BulletStyle::UpperLetter(Parenthesis)),
+        ] {
+            let doc = parse_with(src, &config);
+            let item = Item::cast(
+                nodes_of_kind(doc.root(), OrgSyntaxKind::ITEM)
+                    .into_iter()
+                    .next()
+                    .expect("item"),
+            )
+            .expect("cast");
+            assert_eq!(item.bullet().style(), style, "{src:?}");
+        }
     }
 
     #[test]

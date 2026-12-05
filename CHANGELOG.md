@@ -12,6 +12,8 @@ a minor release may break the API.
 - `Element::accepts_affiliated`: whether Org lets an element carry
   affiliated keywords, every element but a comment, a clock line, an
   inline task and a property drawer (`org-element-elements-no-affiliated`).
+- `Bullet::style`: a bullet's style as `SetListBullet` takes it, so a
+  caller reads a list's style without reading its punctuation.
 
 ## [0.3.0] - 2026-12-03
 
