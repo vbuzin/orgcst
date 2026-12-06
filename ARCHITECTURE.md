@@ -470,6 +470,12 @@ copy would drift.
 A document can declare settings. Only those that change the tree's shape
 enter the effective config, and today that is the TODO vocabulary:
 `#+TODO:`, `#+SEQ_TODO:` and `#+TYP_TODO:` replace the caller's vocabulary.
+A state's parentheses (`WAIT(w@/!)`) are kept beside its name as its
+`TodoSettings`, the fast-access key and what entering and leaving it
+record: they shape nothing, but they belong to the sequence they are written
+in, so a caller's workflow carries them as a file's does and one answer,
+`ParseConfig::todo_settings`, serves both. The damage delta reads only the
+names.
 Everything else a document declares (`#+PRIORITIES:`, `#+TAGS:`,
 `#+FILETAGS:`, `#+PROPERTY:`, `#+LINK:` abbreviations) is read from the
 tree on demand by `Document` methods and never enters `ParseConfig`. So

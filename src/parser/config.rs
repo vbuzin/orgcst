@@ -123,15 +123,45 @@ pub enum TodoInterpretation {
     Type,
 }
 
+/// What a state change records in a heading's log, as a TODO keyword's
+/// parentheses say it (`org-extract-log-state-settings`): `!` a time, `@`
+/// a note with the time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TodoLog {
+    /// `!`: a timestamp.
+    Time,
+    /// `@`: a note, with a timestamp.
+    Note,
+}
+
+/// What a TODO keyword's parentheses say besides its name, as Org reads
+/// `WAIT(w@/!)`: the fast-access key (`org-todo-key-alist`) and what
+/// entering and leaving the state record (`org-todo-log-states`).
+///
+/// None of it changes the tree: the grammar reads a keyword's name only.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct TodoSettings {
+    /// The key that selects the state in Org's fast selection.
+    pub key: Option<char>,
+    /// What entering the state records.
+    pub enter: Option<TodoLog>,
+    /// What leaving the state records, when the state entered next records
+    /// nothing of its own.
+    pub leave: Option<TodoLog>,
+}
+
 /// One TODO sequence: names in cycle order, split into active then done.
 ///
 /// The split is stored as an index into one list, so the active and done
-/// names can never disagree with [`Self::keywords`].
+/// names can never disagree with [`Self::keywords`]. Each name's
+/// [`TodoSettings`] are kept beside it, in the same order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TodoSequence {
     interpretation: TodoInterpretation,
     /// Active names first, then done names. Fast-access keys already stripped.
     keywords: Vec<String>,
+    /// Each name's settings, by its index in `keywords`.
+    settings: Vec<TodoSettings>,
     /// Index of the first done name; `keywords.len()` means "all active".
     done_from: usize,
 }
@@ -150,11 +180,37 @@ impl TodoSequence {
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
-        let keywords: Vec<String> = keywords.into_iter().map(Into::into).collect();
+        Self::with_settings(
+            interpretation,
+            keywords
+                .into_iter()
+                .map(|name| (name, TodoSettings::default())),
+            done_from,
+        )
+    }
+
+    /// Build a sequence from names in cycle order, each with its settings
+    /// (its fast-access key and what it records), and the index of the
+    /// first done name, clamped as [`Self::new`] clamps it.
+    #[must_use]
+    pub fn with_settings<I, S>(
+        interpretation: TodoInterpretation,
+        states: I,
+        done_from: usize,
+    ) -> Self
+    where
+        I: IntoIterator<Item = (S, TodoSettings)>,
+        S: Into<String>,
+    {
+        let (keywords, settings): (Vec<String>, Vec<TodoSettings>) = states
+            .into_iter()
+            .map(|(name, settings)| (name.into(), settings))
+            .unzip();
         Self {
             interpretation,
             done_from: done_from.min(keywords.len()),
             keywords,
+            settings,
         }
     }
 
@@ -184,6 +240,13 @@ impl TodoSequence {
     #[must_use]
     pub fn done(&self) -> &[String] {
         &self.keywords[self.done_from..]
+    }
+
+    /// Each name's settings, in the order of [`Self::keywords`].
+    #[inline]
+    #[must_use]
+    pub fn settings(&self) -> &[TodoSettings] {
+        &self.settings
     }
 
     /// Kind of the name at `index` in [`Self::keywords`].
@@ -536,6 +599,17 @@ impl ParseConfig {
         self.todo_keywords.get(word).copied()
     }
 
+    /// The settings of the TODO keyword `word`: its fast-access key and
+    /// what entering and leaving it record. A name listed in more than one
+    /// sequence takes the last one's, as [`Self::todo_kind`] does.
+    #[must_use]
+    pub fn todo_settings(&self, word: &str) -> Option<TodoSettings> {
+        self.todo_sequences.iter().rev().find_map(|seq| {
+            let at = seq.keywords().iter().rposition(|k| k == word)?;
+            seq.settings().get(at).copied()
+        })
+    }
+
     /// Replace the user entity map (`org-entities-user`).
     ///
     /// Replaces the map from any previous call. Builtin entities are not
@@ -606,8 +680,12 @@ fn normalise_sequence(seq: TodoSequence) -> TodoSequence {
         return seq;
     }
     let done_from = seq.active().iter().filter(|n| !n.is_empty()).count();
-    let kept = seq.keywords.into_iter().filter(|n| !n.is_empty());
-    TodoSequence::new(seq.interpretation, kept, done_from)
+    let kept = seq
+        .keywords
+        .into_iter()
+        .zip(seq.settings)
+        .filter(|(n, _)| !n.is_empty());
+    TodoSequence::with_settings(seq.interpretation, kept, done_from)
 }
 
 /// One `Sequence` from explicit kinds: actives in order, then dones in order.

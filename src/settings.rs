@@ -23,7 +23,10 @@
 //! read the other directives.
 
 use crate::parser::grammar::forms::keyword::is_carving_key;
-use crate::parser::{ParseConfig, PriorityAtom, PriorityRange, TodoInterpretation, TodoSequence};
+use crate::parser::{
+    ParseConfig, PriorityAtom, PriorityRange, TodoInterpretation, TodoLog, TodoSequence,
+    TodoSettings,
+};
 use crate::syntax::OrgSyntaxKind;
 use crate::syntax::SyntaxNode;
 use crate::{TextRange, TextSize};
@@ -208,38 +211,70 @@ fn todo_interpretation(key: &str) -> Option<TodoInterpretation> {
 /// `#+TODO: ()`) is **not contributing**: returning `None` here is what keeps
 /// it from replacing the caller's vocabulary with an empty one.
 fn parse_todo_value(value: &str, interpretation: TodoInterpretation) -> Option<TodoSequence> {
-    let mut names: Vec<String> = Vec::new();
+    let mut states: Vec<(String, TodoSettings)> = Vec::new();
     let mut done_from: Option<usize> = None;
 
     for token in value.split_ascii_whitespace() {
         if token == "|" {
-            done_from.get_or_insert(names.len());
+            done_from.get_or_insert(states.len());
             continue;
         }
-        let name = strip_fast_access(token);
+        let (name, settings) = todo_token(token);
         if !name.is_empty() {
-            names.push(name.to_owned());
+            states.push((name.to_owned(), settings));
         }
     }
 
-    if names.is_empty() {
+    if states.is_empty() {
         return None;
     }
-    let done_from = done_from.unwrap_or(names.len() - 1);
-    Some(TodoSequence::new(interpretation, names, done_from))
+    let done_from = done_from.unwrap_or(states.len() - 1);
+    Some(TodoSequence::with_settings(
+        interpretation,
+        states,
+        done_from,
+    ))
 }
 
-/// Drop a fast-access key from a keyword token: `TODO(t)` -> `TODO`.
+/// A keyword token's name and what its parentheses say: `WAIT(w@/!)` is
+/// `WAIT`, with the key `w`, a note on entering and a time on leaving.
 ///
-/// Mirrors `org-remove-keyword-keys`, which strips the first `(...)` pair and
-/// keeps what precedes it. A `(` with no `)` after it is ordinary name
-/// material, not a malformed key, so `TODO(t` stays whole. Log-note markers
-/// (`@`, `!`, `/`) live inside the parens and never reach the name.
-fn strip_fast_access(token: &str) -> &str {
-    match token.find('(') {
-        Some(open) if token[open + 1..].contains(')') => &token[..open],
-        _ => token,
-    }
+/// The name drops the first `(...)` pair and keeps what precedes it, as
+/// `org-remove-keyword-keys` does; a `(` with no `)` after it is ordinary
+/// name material, so `TODO(t` stays whole. Inside the pair, a first
+/// character that is none of `!`, `@` and `/` is the key (the pattern
+/// `org-set-regexps-and-options` reads `org-todo-key-alist` with); what
+/// entering and leaving record is read only when the pair is exactly a key,
+/// a mark and a slash with a mark, each optional, as
+/// `org-extract-log-state-settings` reads it, `!` a time and `@` a note.
+fn todo_token(token: &str) -> (&str, TodoSettings) {
+    let Some(open) = token.find('(') else {
+        return (token, TodoSettings::default());
+    };
+    let Some(close) = token[open + 1..].find(')').map(|c| open + 1 + c) else {
+        return (token, TodoSettings::default());
+    };
+    let name = &token[..open];
+    let inside = &token[open + 1..close];
+    let mut chars = inside.chars().peekable();
+    let key = chars.next_if(|c| !matches!(c, '!' | '@' | '/'));
+    // The log marks only where the pair ends the token and holds nothing
+    // else: `[key][mark][/mark]`.
+    let mark = |c: Option<char>| match c {
+        Some('!') => Some(TodoLog::Time),
+        Some('@') => Some(TodoLog::Note),
+        _ => None,
+    };
+    let rest: Vec<char> = chars.collect();
+    let (enter, leave) = match (close + 1 == token.len(), rest.as_slice()) {
+        (true, [m]) if mark(Some(*m)).is_some() => (mark(Some(*m)), None),
+        (true, ['/', l]) if mark(Some(*l)).is_some() => (None, mark(Some(*l))),
+        (true, [m, '/', l]) if mark(Some(*m)).is_some() && mark(Some(*l)).is_some() => {
+            (mark(Some(*m)), mark(Some(*l)))
+        }
+        _ => (None, None),
+    };
+    (name, TodoSettings { key, enter, leave })
 }
 
 // ---------------------------------------------------------------------------
@@ -968,6 +1003,43 @@ mod tests {
         // A `(` with no closer is name material, matching org-remove-keyword-keys.
         let unclosed = parse_todo_value("TODO(t", Sequence).expect("names");
         assert_eq!(names(&unclosed), (vec![], vec!["TODO(t"]));
+    }
+
+    /// The parentheses' key and log marks, as `org-set-regexps-and-options`
+    /// and `org-extract-log-state-settings` read them.
+    #[test]
+    fn a_keyword_s_key_and_log_marks_are_read() {
+        use TodoLog::{Note, Time};
+        let seq = parse_todo_value(
+            "TODO(t) WAIT(w@/!) NEXT(/@) | DONE(d!) GONE(@) ODD(xy!)",
+            Sequence,
+        )
+        .expect("names");
+        let read: Vec<(&str, TodoSettings)> = seq
+            .keywords()
+            .iter()
+            .map(String::as_str)
+            .zip(seq.settings().iter().copied())
+            .collect();
+        let settings = |key, enter, leave| TodoSettings { key, enter, leave };
+        assert_eq!(
+            read,
+            [
+                ("TODO", settings(Some('t'), None, None)),
+                ("WAIT", settings(Some('w'), Some(Note), Some(Time))),
+                ("NEXT", settings(None, None, Some(Note))),
+                ("DONE", settings(Some('d'), Some(Time), None)),
+                ("GONE", settings(None, Some(Note), None)),
+                // More than a key and the marks: the key alone.
+                ("ODD", settings(Some('x'), None, None)),
+            ]
+        );
+        let config = ParseConfig::default().with_todo_sequences([seq]);
+        assert_eq!(
+            config.todo_settings("WAIT").and_then(|s| s.enter),
+            Some(Note)
+        );
+        assert_eq!(config.todo_settings("NOPE"), None);
     }
 
     #[test]

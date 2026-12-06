@@ -129,7 +129,7 @@ pub use operation::{
 pub use parser::{
     DEFAULT_INLINE_TASK_MIN_LEVEL, DEFAULT_LINK_TYPES, DEFAULT_MAX_NESTING_DEPTH,
     DEFAULT_TODO_KEYWORDS, Diagnostic, DiagnosticKind, ParseConfig, PriorityAtom, PriorityRange,
-    Severity, TodoInterpretation, TodoKind, TodoSequence,
+    Severity, TodoInterpretation, TodoKind, TodoLog, TodoSequence, TodoSettings,
 };
 pub use rowan::{TextRange, TextSize};
 pub use syntax::{ObjectSet, OrgLanguage, OrgSyntaxKind, SyntaxElement, SyntaxNode, SyntaxToken};

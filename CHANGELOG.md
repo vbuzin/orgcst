@@ -14,6 +14,13 @@ a minor release may break the API.
   inline task and a property drawer (`org-element-elements-no-affiliated`).
 - `Bullet::style`: a bullet's style as `SetListBullet` takes it, so a
   caller reads a list's style without reading its punctuation.
+- `TodoSettings` and `TodoLog`: what a TODO keyword's parentheses say
+  besides its name, its fast-access key and what entering and leaving it
+  record (`WAIT(w@/!)`), as `org-set-regexps-and-options` and
+  `org-extract-log-state-settings` read them; kept on `TodoSequence`
+  (`TodoSequence::with_settings`, `TodoSequence::settings`) and asked of a
+  config with `ParseConfig::todo_settings`. A caller's workflow carries them
+  as a file's does; they never change the tree.
 
 ## [0.3.0] - 2026-12-03
 

@@ -91,7 +91,7 @@ pub(crate) use config::delta::{ParseConfigDelta, TodoKeywordDelta, parse_config_
 pub use config::{
     DEFAULT_INLINE_TASK_MIN_LEVEL, DEFAULT_LINK_TYPES, DEFAULT_MAX_NESTING_DEPTH,
     DEFAULT_TODO_KEYWORDS, ParseConfig, PriorityAtom, PriorityRange, TodoInterpretation, TodoKind,
-    TodoSequence,
+    TodoLog, TodoSequence, TodoSettings,
 };
 pub use diagnostic::{Diagnostic, DiagnosticKind, Severity};
 
