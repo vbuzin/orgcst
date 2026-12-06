@@ -380,6 +380,59 @@ impl PriorityRange {
         let lo = self.lowest.rank();
         hi <= rank && rank <= lo
     }
+
+    /// What keeps the three atoms from making one run, if anything.
+    ///
+    /// Org reads any three atoms off a `#+PRIORITIES:` line, but stepping a
+    /// priority (`org-priority-up`, `org-priority-down`) walks from the
+    /// highest to the lowest by character code, so a run is one kind of
+    /// atom, its highest at or before its lowest, its default inside it.
+    ///
+    /// ```
+    /// use orgcst::{PriorityAtom, PriorityProblem, PriorityRange};
+    ///
+    /// assert_eq!(PriorityRange::default().problem(), None);
+    /// let mixed = PriorityRange {
+    ///     highest: PriorityAtom::Letter('A'),
+    ///     lowest: PriorityAtom::Number(5),
+    ///     default: PriorityAtom::Letter('B'),
+    /// };
+    /// assert_eq!(mixed.problem(), Some(PriorityProblem::MixedKinds));
+    /// ```
+    #[must_use]
+    pub fn problem(self) -> Option<PriorityProblem> {
+        let same = |a: PriorityAtom, b: PriorityAtom| {
+            matches!(
+                (a, b),
+                (PriorityAtom::Letter(_), PriorityAtom::Letter(_))
+                    | (PriorityAtom::Number(_), PriorityAtom::Number(_))
+            )
+        };
+        if !same(self.highest, self.lowest) || !same(self.highest, self.default) {
+            return Some(PriorityProblem::MixedKinds);
+        }
+        if self.highest.rank() > self.lowest.rank() {
+            return Some(PriorityProblem::Reversed);
+        }
+        if !self.contains(self.default) {
+            return Some(PriorityProblem::DefaultOutside);
+        }
+        None
+    }
+}
+
+/// Why three priority atoms do not make one run ([`PriorityRange::problem`]).
+///
+/// Non-exhaustive so new problems can be added in a minor release.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum PriorityProblem {
+    /// A letter and a number among the three (`A 9 B`).
+    MixedKinds,
+    /// The highest ranks after the lowest (`C A B`).
+    Reversed,
+    /// The default lies outside the highest and the lowest (`A C D`).
+    DefaultOutside,
 }
 
 impl Default for PriorityRange {

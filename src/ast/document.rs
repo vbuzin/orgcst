@@ -149,9 +149,10 @@ pub enum PropertyOrigin {
 /// Kind of group in a `#+TAGS:` declaration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TagGroupKind {
-    /// `{ a b }`: mutually exclusive tags.
+    /// `{ a b }`, or `{ name : children }` with a group tag: tags a
+    /// heading carries one of at a time.
     Exclusive,
-    /// `[ name : children ]`: a group tag and its members.
+    /// `[ name : children ]`: a group tag and its members, any together.
     GroupTag,
 }
 
@@ -178,7 +179,8 @@ impl TagGroup {
         self.kind
     }
 
-    /// Group tag for `[name : children]`. `None` for `{ a b }`.
+    /// The group tag, `name` in `[name : children]` or `{ name : children }`;
+    /// `None` for `{ a b }`.
     #[must_use]
     pub fn name(&self) -> Option<&Tag> {
         self.name.as_ref()
@@ -191,29 +193,47 @@ impl TagGroup {
     }
 }
 
-/// The tags a file declares with `#+TAGS:`: groups and free tags. See
-/// [`Document::declared_tags`].
+/// One entry of `#+TAGS:`: a tag, or a group of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TagDeclaration {
+    /// A tag outside any group.
+    Tag(Tag),
+    /// A group of tags.
+    Group(TagGroup),
+}
+
+/// The tags a file declares with `#+TAGS:`: tags and groups, in the order
+/// the lines write them. See [`Document::declared_tags`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeclaredTags {
-    groups: Vec<TagGroup>,
-    free: Vec<Tag>,
+    entries: Vec<TagDeclaration>,
 }
 
 impl DeclaredTags {
-    pub(crate) fn new(groups: Vec<TagGroup>, free: Vec<Tag>) -> Self {
-        Self { groups, free }
+    pub(crate) fn new(entries: Vec<TagDeclaration>) -> Self {
+        Self { entries }
+    }
+
+    /// Every tag and group, in the order the lines write them.
+    #[must_use]
+    pub fn entries(&self) -> &[TagDeclaration] {
+        &self.entries
     }
 
     /// Tag groups, in declaration order.
-    #[must_use]
-    pub fn groups(&self) -> &[TagGroup] {
-        &self.groups
+    pub fn groups(&self) -> impl Iterator<Item = &TagGroup> {
+        self.entries.iter().filter_map(|e| match e {
+            TagDeclaration::Group(g) => Some(g),
+            TagDeclaration::Tag(_) => None,
+        })
     }
 
-    /// Tags outside any group.
-    #[must_use]
-    pub fn free(&self) -> &[Tag] {
-        &self.free
+    /// Tags outside any group, in declaration order.
+    pub fn free(&self) -> impl Iterator<Item = &Tag> {
+        self.entries.iter().filter_map(|e| match e {
+            TagDeclaration::Tag(t) => Some(t),
+            TagDeclaration::Group(_) => None,
+        })
     }
 }
 

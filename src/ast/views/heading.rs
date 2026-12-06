@@ -243,6 +243,17 @@ impl Tag {
     pub fn fast_key(&self) -> Option<char> {
         self.fast_key
     }
+
+    /// The regular expression a group member written `{P@.+}` stands for
+    /// (`P@.+`): the tags it matches are the group's members, as
+    /// `org-tags-expand` reads them. `None` for a tag.
+    #[must_use]
+    pub fn pattern(&self) -> Option<&str> {
+        self.name
+            .strip_prefix('{')
+            .and_then(|n| n.strip_suffix('}'))
+            .filter(|n| !n.is_empty())
+    }
 }
 
 /// Where a tag in [`crate::Document::tags`] came from.

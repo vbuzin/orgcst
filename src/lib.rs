@@ -110,12 +110,12 @@ pub use ast::{
     Outline, Padding, Paragraph, PartSpan, PlainList, Planning, PlanningPart, PortableDocument,
     PresentPart, Priority, Property, PropertyDrawer, PropertyOrigin, PropertyPart, RadioLink,
     RadioTarget, Repeater, RepeaterKind, RepeaterUnit, ScriptPart, Section, SplitPoint,
-    StatisticsCookie, Subscript, Superscript, Table, TableCell, TableKind, TableRow, Tag, TagGroup,
-    TagGroupKind, TagOrigin, Tags, Target, Task, Timestamp, TimestampDelimiters, TimestampField,
-    TimestampPart, TimestampPoint, TimestampShape, TodoKeyword, ValueWord, VerseBody,
-    classify_link, escape_cell, escape_code, escape_link_path, file_link_path,
-    normalize_angle_link_ws, normalize_bracket_link_ws, separation_after, unescape_code,
-    unescape_link_path,
+    StatisticsCookie, Subscript, Superscript, Table, TableCell, TableKind, TableRow, Tag,
+    TagDeclaration, TagGroup, TagGroupKind, TagOrigin, Tags, Target, Task, Timestamp,
+    TimestampDelimiters, TimestampField, TimestampPart, TimestampPoint, TimestampShape,
+    TodoKeyword, ValueWord, VerseBody, classify_link, escape_cell, escape_code, escape_link_path,
+    file_link_path, normalize_angle_link_ws, normalize_bracket_link_ws, separation_after,
+    unescape_code, unescape_link_path,
 };
 pub use document::Document;
 pub use edit::{Anchor, Bias, Edit, EditSet, EditSetError};
@@ -128,16 +128,17 @@ pub use operation::{
 };
 pub use parser::{
     DEFAULT_INLINE_TASK_MIN_LEVEL, DEFAULT_LINK_TYPES, DEFAULT_MAX_NESTING_DEPTH,
-    DEFAULT_TODO_KEYWORDS, Diagnostic, DiagnosticKind, ParseConfig, PriorityAtom, PriorityRange,
-    Severity, TodoInterpretation, TodoKind, TodoLog, TodoSequence, TodoSettings,
+    DEFAULT_TODO_KEYWORDS, Diagnostic, DiagnosticKind, ParseConfig, PriorityAtom, PriorityProblem,
+    PriorityRange, Severity, TodoInterpretation, TodoKind, TodoLog, TodoSequence, TodoSettings,
 };
 pub use rowan::{TextRange, TextSize};
+pub use settings::{SettingProblem, SettingProblemKind};
 pub use syntax::{ObjectSet, OrgLanguage, OrgSyntaxKind, SyntaxElement, SyntaxNode, SyntaxToken};
 pub use writer::{
-    ArgumentProblem, MARKUP_POST, MARKUP_PRE, MarkupProblem, TimestampProblem, TitleProblem,
-    argument_words, arguments, clock, file_property_value, is_valid_property_key,
-    is_valid_tag_name, markup, set_argument, tag_group, timestamp, title_is_writable,
-    title_problem, variables,
+    ArgumentProblem, MARKUP_POST, MARKUP_PRE, MarkupProblem, TagDeclarationInput, TagInput,
+    TimestampProblem, TitleProblem, argument_words, arguments, clock, file_property_value,
+    is_valid_property_key, is_valid_tag_name, markup, priorities_value, set_argument, tag_group,
+    tags_value, timestamp, title_is_writable, title_problem, todo_value, variables,
 };
 
 use std::sync::Arc;

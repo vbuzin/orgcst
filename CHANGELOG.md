@@ -21,6 +21,33 @@ a minor release may break the API.
   (`TodoSequence::with_settings`, `TodoSequence::settings`) and asked of a
   config with `ParseConfig::todo_settings`. A caller's workflow carries them
   as a file's does; they never change the tree.
+- `todo_value`, `tags_value` (with `TagInput` and `TagDeclarationInput`)
+  and `priorities_value`: the values of a `#+TODO:`, a `#+TAGS:` and a
+  `#+PRIORITIES:` line as Org writes them, each read back as written.
+  `OperationError::InvalidTodoKeyword`, `InvalidTagGroup` and
+  `InvalidPriorityRange` say what cannot be written.
+- `PriorityRange::problem` and `PriorityProblem`: whether three priority
+  atoms make one run, one kind, the highest first, the default inside.
+- `Document::setting_problems`, `SettingProblem` and `SettingProblemKind`:
+  a TODO-family line naming no state, and the `#+PRIORITIES:` line Org
+  reads when it gives no run; Org reads past both silently.
+- `DeclaredTags::entries` and `TagDeclaration`: a file's tags and groups
+  in the order its `#+TAGS:` lines write them, each tag with its key.
+- `Tag::pattern`: the regular expression a group member written `{P@.+}`
+  stands for.
+
+### Changed
+
+- `DeclaredTags::groups` and `DeclaredTags::free` are iterators over the
+  ordered entries.
+
+### Fixed
+
+- `#+TAGS: { name : children }` reads as a group tag whose tags exclude
+  each other, as `org-tag-string-to-alist` reads it; it read the name and
+  the colon as members.
+- A group member written as a regular expression (`{P@.+}`) is one tag,
+  kept as written; its braces opened and closed a group.
 
 ## [0.3.0] - 2026-12-03
 

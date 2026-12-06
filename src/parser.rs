@@ -90,8 +90,8 @@ pub(crate) use view::{LineView, TokenView};
 pub(crate) use config::delta::{ParseConfigDelta, TodoKeywordDelta, parse_config_delta};
 pub use config::{
     DEFAULT_INLINE_TASK_MIN_LEVEL, DEFAULT_LINK_TYPES, DEFAULT_MAX_NESTING_DEPTH,
-    DEFAULT_TODO_KEYWORDS, ParseConfig, PriorityAtom, PriorityRange, TodoInterpretation, TodoKind,
-    TodoLog, TodoSequence, TodoSettings,
+    DEFAULT_TODO_KEYWORDS, ParseConfig, PriorityAtom, PriorityProblem, PriorityRange,
+    TodoInterpretation, TodoKind, TodoLog, TodoSequence, TodoSettings,
 };
 pub use diagnostic::{Diagnostic, DiagnosticKind, Severity};
 

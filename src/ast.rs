@@ -41,7 +41,7 @@ pub(crate) use support::{token_at_caret, token_owning_byte};
 pub use context::{ContextFrame, EditContext};
 pub use document::{
     Declarations, DeclaredTags, EntryFacts, Footnote, InheritedProperty, LinkAbbrev, MacroDef,
-    Property, PropertyOrigin, RadioLink, TagGroup, TagGroupKind,
+    Property, PropertyOrigin, RadioLink, TagDeclaration, TagGroup, TagGroupKind,
 };
 pub use portable::PortableDocument;
 pub use views::{

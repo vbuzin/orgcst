@@ -376,6 +376,86 @@ pub(crate) fn declared_priority_range(root: &SyntaxNode) -> Option<PriorityRange
     None
 }
 
+/// What keeps a vocabulary line from saying what it is written to say.
+///
+/// Non-exhaustive so new problems can be added in a minor release.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum SettingProblemKind {
+    /// A `#+TODO:`, `#+SEQ_TODO:` or `#+TYP_TODO:` line that names no state
+    /// (`#+TODO: ()`): Org reads nothing from it, so the vocabulary from
+    /// the file's other lines, or the caller's, stands.
+    TodoNamesNothing,
+    /// The `#+PRIORITIES:` line Org reads (the first) whose first three
+    /// words are not three priorities: Org keeps its default range.
+    PrioritiesNotRead,
+    /// The `#+PRIORITIES:` line Org reads gives three priorities that do not
+    /// make one run.
+    Priorities(crate::PriorityProblem),
+}
+
+/// A vocabulary line and what keeps it from saying what it is written to
+/// say. See [`crate::Document::setting_problems`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingProblem {
+    range: TextRange,
+    kind: SettingProblemKind,
+}
+
+impl SettingProblem {
+    /// The line, its newline left out.
+    #[must_use]
+    pub fn range(&self) -> TextRange {
+        self.range
+    }
+
+    /// What is wrong with it.
+    #[must_use]
+    pub fn kind(&self) -> SettingProblemKind {
+        self.kind
+    }
+}
+
+/// Every vocabulary line that does not say what it is written to say, in
+/// document order: a TODO-family line naming no state, and the first
+/// `#+PRIORITIES:` line when Org cannot read a run from it.
+pub(crate) fn setting_problems(root: &SyntaxNode) -> Vec<SettingProblem> {
+    let mut out = Vec::new();
+    let mut priorities_seen = false;
+    for node in live_keyword_nodes(root) {
+        let Some(key_node) = child_node(&node, OrgSyntaxKind::KEYWORD_KEY) else {
+            continue;
+        };
+        if !key_is_carving(&key_node) {
+            continue;
+        }
+        let line = setting_line(&node, &key_node);
+        let range = {
+            let r = node.text_range();
+            let text = node.text().to_string();
+            let trimmed = text.trim_end_matches(['\n', '\r']).len();
+            TextRange::at(r.start(), TextSize::from(trimmed as u32))
+        };
+        let kind = if let Some(interpretation) = todo_interpretation(&line.key) {
+            parse_todo_value(&line.value, interpretation)
+                .is_none()
+                .then_some(SettingProblemKind::TodoNamesNothing)
+        } else if line.key.eq_ignore_ascii_case("priorities") && !priorities_seen {
+            priorities_seen = true;
+            match parse_priorities_value(&line.value) {
+                None => Some(SettingProblemKind::PrioritiesNotRead),
+                Some(range) => range.problem().map(SettingProblemKind::Priorities),
+            }
+        } else {
+            None
+        };
+        if let Some(kind) = kind {
+            out.push(SettingProblem { range, kind });
+        }
+    }
+    out
+}
+
 // ---------------------------------------------------------------------------
 // #+TAGS: / #+FILETAGS: / #+PROPERTY: (read off the tree; never feed resolve)
 // ---------------------------------------------------------------------------
@@ -396,6 +476,13 @@ pub(crate) struct RawTagGroup {
     pub members: Vec<RawTag>,
 }
 
+/// One entry of `#+TAGS:`, in the order the lines write them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RawTagEntry {
+    Tag(RawTag),
+    Group(RawTagGroup),
+}
+
 /// A `#+PROPERTY:` line after the key/value split, before merge.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RawProperty {
@@ -406,13 +493,14 @@ pub(crate) struct RawProperty {
 
 /// Every live `#+TAGS:` line, or `None` when the file declares none.
 ///
-/// Returns groups and free tags. Duplicate free tags collapse, and
-/// `[work : children]` is a group tag with its members.
-pub(crate) fn parse_tags_from_settings(
-    root: &SyntaxNode,
-) -> Option<(Vec<RawTagGroup>, Vec<RawTag>)> {
-    let mut groups = Vec::new();
-    let mut free = Vec::new();
+/// Returns the tags and groups in the order the lines write them, as
+/// `org-tag-string-to-alist` reads them, the lines joined. Duplicate free
+/// tags collapse; `[work : children]` is a group tag with its members, and
+/// `{ work : children }` the same whose members exclude each other. A
+/// member written `{P@.+}` stands for the tags its regular expression
+/// matches and is kept as written.
+pub(crate) fn parse_tags_from_settings(root: &SyntaxNode) -> Option<Vec<RawTagEntry>> {
+    let mut entries = Vec::new();
     let mut seen_free: Vec<String> = Vec::new();
     let mut any = false;
     for line in keyword_lines(root) {
@@ -423,68 +511,102 @@ pub(crate) fn parse_tags_from_settings(
         let base = line
             .value_range
             .map_or(line.key_range.end(), rowan::TextRange::start);
-        parse_tags_value(&line.value, base, &mut groups, &mut free, &mut seen_free);
+        parse_tags_value(&line.value, base, &mut entries, &mut seen_free);
     }
-    any.then_some((groups, free))
+    any.then_some(entries)
+}
+
+/// A group being read: its kind, the tag before its colon, its members.
+struct OpenGroup {
+    exclusive: bool,
+    name: Option<RawTag>,
+    /// A colon was read: the members follow it.
+    colon: bool,
+    members: Vec<RawTag>,
 }
 
 fn parse_tags_value(
     value: &str,
     base: TextSize,
-    groups: &mut Vec<RawTagGroup>,
-    free: &mut Vec<RawTag>,
+    entries: &mut Vec<RawTagEntry>,
     seen_free: &mut Vec<String>,
 ) {
-    let mut mode = TagsMode::Free;
-    let mut group_name: Option<RawTag> = None;
-    let mut members: Vec<RawTag> = Vec::new();
-    let mut exclusive = true;
-
+    let mut group: Option<OpenGroup> = None;
     for (rel, token) in ws_tokens(value) {
-        for (tok_rel, token) in expand_group_punct(token, rel) {
+        // A pattern is one token, its braces its own (`{P@.+}`).
+        let pieces = if is_tag_pattern(token) {
+            vec![(rel, token)]
+        } else {
+            expand_group_punct(token, rel)
+        };
+        for (tok_rel, token) in pieces {
             match token {
-                "{" => {
-                    flush_group(groups, &mut mode, &mut group_name, &mut members, exclusive);
-                    mode = TagsMode::Exclusive;
-                    exclusive = true;
+                "{" | "[" => {
+                    flush_group(entries, &mut group);
+                    group = Some(OpenGroup {
+                        exclusive: token == "{",
+                        name: None,
+                        colon: false,
+                        members: Vec::new(),
+                    });
                 }
-                "}" | "]" => {
-                    flush_group(groups, &mut mode, &mut group_name, &mut members, exclusive);
-                    mode = TagsMode::Free;
-                }
-                "[" => {
-                    flush_group(groups, &mut mode, &mut group_name, &mut members, exclusive);
-                    mode = TagsMode::GroupTagName;
-                    exclusive = false;
-                }
-                ":" if matches!(mode, TagsMode::GroupTagName | TagsMode::GroupTagMembers) => {
-                    mode = TagsMode::GroupTagMembers;
+                "}" | "]" => flush_group(entries, &mut group),
+                ":" => {
+                    // The tag before a group's colon stands for its members.
+                    if let Some(g) = group.as_mut()
+                        && !g.colon
+                    {
+                        g.colon = true;
+                        if g.name.is_none() && g.members.len() == 1 {
+                            g.name = g.members.pop();
+                        }
+                    }
                 }
                 _ => {
                     let Some(tag) = parse_tag_token(token, base, tok_rel) else {
                         continue;
                     };
-                    match mode {
-                        TagsMode::Free => {
+                    match group.as_mut() {
+                        None => {
                             if !seen_free.iter().any(|n| n == &tag.name) {
                                 seen_free.push(tag.name.clone());
-                                free.push(tag);
+                                entries.push(RawTagEntry::Tag(tag));
                             }
                         }
-                        TagsMode::Exclusive | TagsMode::GroupTagMembers => members.push(tag),
-                        TagsMode::GroupTagName => {
-                            if group_name.is_none() {
-                                group_name = Some(tag);
-                            } else {
-                                members.push(tag);
-                            }
+                        // `[name children]`: a group tag's first word is its
+                        // name, with or without the colon.
+                        Some(g) if !g.exclusive && g.name.is_none() && !g.colon => {
+                            g.name = Some(tag);
                         }
+                        Some(g) => g.members.push(tag),
                     }
                 }
             }
         }
     }
-    flush_group(groups, &mut mode, &mut group_name, &mut members, exclusive);
+    flush_group(entries, &mut group);
+}
+
+/// Whether `token` is a group member written as a regular expression,
+/// `{...}` with something inside, optionally with its key after it, as
+/// `org-tag-string-to-alist` reads one.
+fn is_tag_pattern(token: &str) -> bool {
+    let body = split_pattern_key(token).0;
+    body.len() > 2 && body.starts_with('{') && body.ends_with('}')
+}
+
+/// A pattern token and its key: `{P@.+}(p)` is `{P@.+}` and `p`.
+fn split_pattern_key(token: &str) -> (&str, Option<char>) {
+    if let Some(head) = token.strip_suffix(')')
+        && let Some(open) = head.rfind('(')
+        && head[..open].ends_with('}')
+    {
+        let mut key = head[open + 1..].chars();
+        if let (Some(k), None) = (key.next(), key.next()) {
+            return (&head[..open], Some(k));
+        }
+    }
+    (token, None)
 }
 
 /// Split glued group punctuation so `[work` and `home]` still parse.
@@ -518,40 +640,25 @@ fn expand_group_punct(token: &str, rel: usize) -> Vec<(usize, &str)> {
     out
 }
 
-#[derive(Clone, Copy)]
-enum TagsMode {
-    Free,
-    Exclusive,
-    GroupTagName,
-    GroupTagMembers,
-}
-
-fn flush_group(
-    groups: &mut Vec<RawTagGroup>,
-    mode: &mut TagsMode,
-    name: &mut Option<RawTag>,
-    members: &mut Vec<RawTag>,
-    exclusive: bool,
-) {
-    if matches!(
-        *mode,
-        TagsMode::Exclusive | TagsMode::GroupTagName | TagsMode::GroupTagMembers
-    ) && (name.is_some() || !members.is_empty())
+fn flush_group(entries: &mut Vec<RawTagEntry>, group: &mut Option<OpenGroup>) {
+    if let Some(g) = group.take()
+        && (g.name.is_some() || !g.members.is_empty())
     {
-        groups.push(RawTagGroup {
-            exclusive,
-            name: name.take(),
-            members: std::mem::take(members),
-        });
-    } else {
-        name.take();
-        members.clear();
+        entries.push(RawTagEntry::Group(RawTagGroup {
+            exclusive: g.exclusive,
+            name: g.name,
+            members: g.members,
+        }));
     }
-    *mode = TagsMode::Free;
 }
 
 fn parse_tag_token(token: &str, base: TextSize, rel: usize) -> Option<RawTag> {
-    let (name, fast_key, name_len) = split_fast_key(token)?;
+    let (name, fast_key, name_len) = if is_tag_pattern(token) {
+        let (body, key) = split_pattern_key(token);
+        (body, key, body.len())
+    } else {
+        split_fast_key(token)?
+    };
     if name.is_empty() {
         return None;
     }

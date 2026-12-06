@@ -38,7 +38,7 @@ use crate::ast::{
 };
 use crate::edit::{EditSet, EditSetError};
 use crate::writer::{SynthesisError, TimestampProblem, TitleProblem, render_priority};
-use crate::{Document, OrgSyntaxKind, PriorityAtom, TextRange, TextSize};
+use crate::{Document, OrgSyntaxKind, PriorityAtom, PriorityProblem, TextRange, TextSize};
 use std::fmt;
 
 // ---------------------------------------------------------------------------
@@ -1088,6 +1088,14 @@ pub enum OperationError {
     InvalidPriority,
     /// Tag name failed [`crate::is_valid_tag_name`].
     InvalidTag(String),
+    /// A `#+TAGS:` group that cannot be written: one with neither a group
+    /// tag nor its tags excluding each other reads back as another shape.
+    InvalidTagGroup,
+    /// A name Org cannot read as one TODO keyword on a `#+TODO:` line:
+    /// empty, with whitespace, a parenthesis or a bar.
+    InvalidTodoKeyword(String),
+    /// Three priority atoms that do not make one run.
+    InvalidPriorityRange(PriorityProblem),
     /// Title would re-parse as headline structure.
     InvalidTitle(TitleProblem),
     /// Heading level was 0.
@@ -1172,6 +1180,12 @@ impl fmt::Display for OperationError {
             }
             Self::InvalidPriority => write!(f, "priority cookie is not valid grammar"),
             Self::InvalidTag(s) => write!(f, "invalid tag {s:?}"),
+            Self::InvalidTagGroup => write!(
+                f,
+                "tag group has neither a group tag nor one-at-a-time tags"
+            ),
+            Self::InvalidTodoKeyword(s) => write!(f, "{s:?} cannot be one TODO keyword"),
+            Self::InvalidPriorityRange(p) => write!(f, "priority range is not one run: {p:?}"),
             Self::InvalidTitle(p) => write!(f, "title is not writable: {p:?}"),
             Self::InvalidLevel => write!(f, "heading level must be at least 1"),
             Self::CannotPromote => write!(f, "cannot promote a level-1 heading"),

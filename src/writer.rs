@@ -7,6 +7,7 @@
 
 mod argument;
 mod clock;
+mod declarations;
 mod escape;
 mod heading;
 mod markup;
@@ -20,6 +21,7 @@ mod equal;
 
 pub use argument::{ArgumentProblem, argument_words, arguments, set_argument, variables};
 pub use clock::clock;
+pub use declarations::{TagDeclarationInput, TagInput, priorities_value, tags_value, todo_value};
 pub use escape::is_valid_tag_name;
 pub use heading::{TitleProblem, tag_group, title_is_writable, title_problem};
 pub use markup::{MARKUP_POST, MARKUP_PRE, MarkupProblem, markup};

@@ -8,13 +8,13 @@
 
 use super::declarations::{inherited, tag_chain};
 use super::{
-    DeclaredTags, InheritedProperty, Property, PropertyOrigin, TagGroup, TagGroupKind,
-    lead_in_file_drawer, merged_drawer_properties, property_from_drawer, property_from_raw,
-    tag_from_raw,
+    DeclaredTags, InheritedProperty, Property, PropertyOrigin, TagDeclaration, TagGroup,
+    TagGroupKind, lead_in_file_drawer, merged_drawer_properties, property_from_drawer,
+    property_from_raw, tag_from_raw,
 };
 use crate::ast::{AstNode, Headline, Tag, TagOrigin, Task};
 use crate::settings::{
-    declared_priority_range, file_keyword_properties, parse_filetags_from_settings,
+    RawTagEntry, declared_priority_range, file_keyword_properties, parse_filetags_from_settings,
     parse_tags_from_settings,
 };
 use crate::{Document, PriorityRange, TodoKind, TodoSequence};
@@ -88,15 +88,37 @@ impl Document {
         declared_priority_range(self.root())
     }
 
-    /// `#+TAGS:` groups and free tags. `None` when no live line exists.
+    /// The vocabulary lines that do not say what they are written to say:
+    /// a `#+TODO:`-family line naming no state, and the `#+PRIORITIES:`
+    /// line Org reads when its words are not three priorities making one
+    /// run. Org reads past each silently; a reader may say so.
+    ///
+    /// ```
+    /// use orgcst::{SettingProblemKind, parse};
+    ///
+    /// let doc = parse("#+TODO: ()\n#+PRIORITIES: A\n");
+    /// let kinds: Vec<_> = doc.setting_problems().iter().map(|p| p.kind()).collect();
+    /// assert_eq!(
+    ///     kinds,
+    ///     [SettingProblemKind::TodoNamesNothing, SettingProblemKind::PrioritiesNotRead]
+    /// );
+    /// ```
+    #[must_use]
+    pub fn setting_problems(&self) -> Vec<crate::SettingProblem> {
+        crate::settings::setting_problems(self.root())
+    }
+
+    /// `#+TAGS:` tags and groups, in the order the lines write them. `None`
+    /// when no live line exists.
     #[must_use]
     pub fn declared_tags(&self) -> Option<DeclaredTags> {
-        let (groups, free) = parse_tags_from_settings(self.root())?;
+        let entries = parse_tags_from_settings(self.root())?;
         Some(DeclaredTags::new(
-            groups
+            entries
                 .into_iter()
-                .map(|g| {
-                    TagGroup::new(
+                .map(|e| match e {
+                    RawTagEntry::Tag(t) => TagDeclaration::Tag(tag_from_raw(t)),
+                    RawTagEntry::Group(g) => TagDeclaration::Group(TagGroup::new(
                         if g.exclusive {
                             TagGroupKind::Exclusive
                         } else {
@@ -104,10 +126,9 @@ impl Document {
                         },
                         g.name.map(tag_from_raw),
                         g.members.into_iter().map(tag_from_raw).collect(),
-                    )
+                    )),
                 })
                 .collect(),
-            free.into_iter().map(tag_from_raw).collect(),
         ))
     }
 
@@ -453,20 +474,51 @@ mod tests {
     fn declared_tags_exclusive_and_group_tag() {
         let doc = parse("#+TAGS: { a(x) b }\n#+TAGS: [work : @office @home]\n");
         let tags = doc.declared_tags().expect("tags");
-        assert_eq!(tags.groups().len(), 2);
-        assert_eq!(tags.groups()[0].kind(), TagGroupKind::Exclusive);
-        assert_eq!(tags.groups()[0].members()[0].name(), "a");
-        assert_eq!(tags.groups()[0].members()[0].fast_key(), Some('x'));
-        assert_eq!(tags.groups()[1].kind(), TagGroupKind::GroupTag);
-        assert_eq!(tags.groups()[1].name().unwrap().name(), "work");
+        let groups: Vec<&TagGroup> = tags.groups().collect();
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].kind(), TagGroupKind::Exclusive);
+        assert_eq!(groups[0].members()[0].name(), "a");
+        assert_eq!(groups[0].members()[0].fast_key(), Some('x'));
+        assert_eq!(groups[1].kind(), TagGroupKind::GroupTag);
+        assert_eq!(groups[1].name().unwrap().name(), "work");
         assert_eq!(
-            tags.groups()[1]
+            groups[1]
                 .members()
                 .iter()
                 .map(crate::Tag::name)
                 .collect::<Vec<_>>(),
             ["@office", "@home"]
         );
+    }
+
+    #[test]
+    fn declared_tags_keep_their_order_keys_and_patterns() {
+        // As `org-tag-string-to-alist` reads them: `{ name : ... }` is a
+        // group tag whose tags exclude each other, and `{P@.+}` a member
+        // standing for the tags it matches.
+        let doc = parse(
+            "#+TAGS: urgent(u) { where : @home @office } later\n#+TAGS: [ Project : {P@.+}(p) ]\n",
+        );
+        let tags = doc.declared_tags().expect("tags");
+        let words: Vec<String> = tags
+            .entries()
+            .iter()
+            .map(|e| match e {
+                TagDeclaration::Tag(t) => t.name().to_owned(),
+                TagDeclaration::Group(g) => {
+                    format!("{:?}:{}", g.kind(), g.name().map_or("", crate::Tag::name))
+                }
+            })
+            .collect();
+        assert_eq!(
+            words,
+            ["urgent", "Exclusive:where", "later", "GroupTag:Project"]
+        );
+        assert_eq!(tags.free().next().and_then(crate::Tag::fast_key), Some('u'));
+        let project = tags.groups().nth(1).expect("the second group");
+        assert_eq!(project.members()[0].name(), "{P@.+}");
+        assert_eq!(project.members()[0].pattern(), Some("P@.+"));
+        assert_eq!(project.members()[0].fast_key(), Some('p'));
     }
 
     #[test]
