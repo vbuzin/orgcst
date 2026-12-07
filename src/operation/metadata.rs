@@ -78,7 +78,7 @@ fn compile_property_set(
             if np.is_append() == append && np.value().as_deref() == value {
                 return Ok(empty_edit_set(doc.source()));
             }
-            let base = np.written_base_key();
+            let base = np.base_key();
             let line = render_node_property(NodePropertySpec {
                 key: &base,
                 value,

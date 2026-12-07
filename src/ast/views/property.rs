@@ -139,7 +139,7 @@ impl NodeProperty {
 
     /// The key as written, without a trailing `+`.
     #[must_use]
-    pub(crate) fn written_base_key(&self) -> String {
+    pub fn base_key(&self) -> String {
         with_node_text(&self.key_node(), |s| {
             s.strip_suffix('+').unwrap_or(s).to_string()
         })
@@ -236,7 +236,7 @@ mod tests {
     fn key_value_additive_valueless_and_trailing_ws() {
         let (doc, np) = first_prop("* H\n:PROPERTIES:\n:FOO: bar\n:END:\n");
         assert_eq!(np.key(), "FOO");
-        assert_eq!(np.written_base_key(), "FOO");
+        assert_eq!(np.base_key(), "FOO");
         assert_eq!(np.value().as_deref(), Some("bar"));
         assert!(!np.is_append());
         crate::ast::check_part_contract(&np);
@@ -247,7 +247,7 @@ mod tests {
 
         let (doc, np) = first_prop("* H\n:PROPERTIES:\n:FOO+: a\n:END:\n");
         assert_eq!(np.key(), "FOO+");
-        assert_eq!(np.written_base_key(), "FOO");
+        assert_eq!(np.base_key(), "FOO");
         assert!(np.key_eq("FOO"));
         assert!(!np.key_eq("FOO+"));
         assert!(np.is_append());
