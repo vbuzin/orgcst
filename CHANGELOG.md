@@ -5,7 +5,9 @@ All notable changes to this project are documented here. The format follows
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0,
 a minor release may break the API.
 
-## [Unreleased]
+## [0.4.0] - 2026-12-07
+
+The last release: the crate is no longer actively maintained.
 
 ### Added
 
@@ -477,7 +479,7 @@ First public release.
 - Typed `Operation`s that compile to an `EditSet`.
 - `PortableDocument` for moving a snapshot across threads.
 
-[Unreleased]: https://github.com/vbuzin/orgcst/compare/v0.3.0...HEAD
+[0.4.0]: https://github.com/vbuzin/orgcst/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/vbuzin/orgcst/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/vbuzin/orgcst/compare/v0.1.4...v0.2.0
 [0.1.4]: https://github.com/vbuzin/orgcst/compare/v0.1.3...v0.1.4

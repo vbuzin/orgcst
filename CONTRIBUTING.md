@@ -1,7 +1,8 @@
 # Contributing
 
-Thanks for your interest. Bug reports, Org snippets that parse wrongly, and
-pull requests are all welcome.
+orgcst is no longer actively maintained, so issues and pull requests are not
+being reviewed. What follows describes how the crate was worked on, for anyone
+who forks it.
 
 ## Reporting a parse bug
 

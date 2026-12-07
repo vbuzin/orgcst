@@ -1,5 +1,7 @@
 # orgcst
 
+> **No longer actively maintained.** See [Status](#status).
+
 [![crates.io](https://img.shields.io/crates/v/orgcst.svg)](https://crates.io/crates/orgcst)
 [![docs.rs](https://docs.rs/orgcst/badge.svg)](https://docs.rs/orgcst)
 [![CI](https://github.com/vbuzin/orgcst/actions/workflows/ci.yml/badge.svg)](https://github.com/vbuzin/orgcst/actions/workflows/ci.yml)
@@ -33,16 +35,19 @@ disturbing a byte they did not mean to touch.
 
 ## Status
 
-Pre-1.0. The parser covers the Org syntax specification, is fuzzed, and is
-checked against `org-element`, but the public API is still settling. Expect
-breaking changes in 0.x minor releases; the [changelog](CHANGELOG.md) lists
-them.
+**No longer actively maintained.** 0.4.0 is the last release. The code stays
+here as it was, under its licence, and anyone is welcome to fork it; issues and
+pull requests are not being reviewed.
+
+The parser covers the Org syntax specification, is fuzzed, and is checked
+against `org-element`. The API is pre-1.0 and was still settling when work
+stopped; the [changelog](CHANGELOG.md) lists every change.
 
 ## Usage
 
 ```toml
 [dependencies]
-orgcst = "0.3"
+orgcst = "0.4"
 ```
 
 Parse, then query through typed views:
