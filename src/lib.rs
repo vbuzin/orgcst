@@ -71,6 +71,7 @@
 // Byte offsets (`TextSize`), token indexes (`Pos`), and line indexes
 // (`LineId`) are `u32` and stay inside `MAX_SOURCE_LEN`.
 #![allow(clippy::cast_possible_truncation)]
+mod allowed;
 pub mod ast;
 pub(crate) use ast::ast_node;
 mod damage;
@@ -92,6 +93,7 @@ mod tests;
 #[doc = include_str!("../README.md")]
 struct ReadmeDoctests;
 
+pub use allowed::{AllowedValues, allowed_values_value};
 pub use ast::{
     AffiliatedKeywords, AstNode, BabelCall, BabelCallPart, Block, BlockBody, BlockKind, BlockPart,
     Bullet, CellAddr, CellFormula, CellFormulaKind, CheckboxState, Citation, CitationPart,
